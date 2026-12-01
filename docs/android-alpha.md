@@ -1,0 +1,33 @@
+# IronLog Android alpha
+
+[Download the signed APK and checksum](https://github.com/Yannam-Builds/Ironlog/releases/tag/v0.1.0-alpha.17)
+
+IronLog 0.1.0-alpha.17 is a testing release for Android 8.0 and up. If you already use IronLog, export a backup before updating. Install the APK over the existing app to preserve on-device data.
+
+## Strength training
+
+- Search 1,733 built-in exercises, including alternate names. Filter by muscle group or equipment.
+- Compare previous sets from the same plan day or any workout. Warm-up suggestions use your available equipment.
+- Track estimated one-rep maxes, exercise volume, weekly training, and body-weight trends.
+
+| Exercise library | Exercise progress | Body-weight trend |
+| --- | --- | --- |
+| <img src="../.github/assets/screens/alpha17-exercise-library.webp" width="220" alt="Exercise library with search and filters"> | <img src="../.github/assets/screens/alpha17-exercise-progress.webp" width="220" alt="Leg Press estimated one-rep max history"> | <img src="../.github/assets/screens/alpha17-body-weight.webp" width="300" alt="A 30-day weight trend with a moving average and a goal line"> |
+
+## Cardio and workouts on the go
+
+- Record outdoor runs, rides, and walks with GPS. Review splits, replay a saved route on a 2D map or 3D terrain, and export GPX.
+- Use the in-app shortcut to get back into a minimized workout. The optional workout island shows the active timer and set progress over other apps.
+- Preview five home-screen widgets for the Iron Ledger, next workout, training week, body weight, and weekly activity.
+
+![Workout island rest-over preview](../.github/assets/screens/alpha17-rest-over.webp)
+
+![Five IronLog widget picker previews](../.github/assets/screens/alpha17-widget-picker-previews.webp)
+
+The gallery uses fictional training data and a simulated GPS run. The workout island image comes from its built-in rest preview.
+
+![Eight-screen IronLog feature gallery](../.github/assets/screens/alpha17-overview.webp)
+
+The GPS screenshots use maps from [OpenFreeMap](https://openfreemap.org/) and [OpenMapTiles](https://openmaptiles.org/), data from [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), and terrain from [Mapterhorn](https://mapterhorn.com/attribution/).
+
+Report a problem with your Android version, IronLog version, and the steps that reproduce it. [Open a GitHub issue](https://github.com/Yannam-Builds/Ironlog/issues)

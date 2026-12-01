@@ -6,18 +6,20 @@
 [![IronLog Web](https://github.com/Yannam-Builds/Ironlog/actions/workflows/web-pages.yml/badge.svg)](https://github.com/Yannam-Builds/Ironlog/actions/workflows/web-pages.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-3C8D72)](LICENSE)
 
-[Web app](https://yannam-builds.github.io/Ironlog/app/) · [Android preview](https://github.com/Yannam-Builds/Ironlog/releases/tag/v0.1.0-pre-alpha.11) · [Screenshots](#screenshots) · [Features](#features) · [Build](#build)
+[Web app](https://yannam-builds.github.io/Ironlog/app/) · [Android alpha APK](https://github.com/Yannam-Builds/Ironlog/releases/tag/v0.1.0-alpha.17) · [Screenshots](#screenshots) · [Features](#features) · [Build](#build)
 
 </div>
 
 IronLog is a training log for people who lift and also run or ride. Sets, runs and rides go into one history on your phone, recovery is estimated from that history, and the Iron Ledger keeps score of the work you have actually done. There is no account and no cloud sync; your data stays on the device unless you export it.
 
 > [!NOTE]
-> IronLog is in pre-alpha. The signed [`0.1.0-pre-alpha.11` APK](https://github.com/Yannam-Builds/Ironlog/releases/tag/v0.1.0-pre-alpha.11) is the public build and there is no Play Store listing yet. The screenshots and the cardio features below come from newer preview builds that are not released.
+> The signed [Android alpha `0.1.0-alpha.17`](https://github.com/Yannam-Builds/Ironlog/releases/tag/v0.1.0-alpha.17) is available for testing on GitHub. It includes GPS recording and route replay, the updated exercise search, and the workout island. See the [Android alpha guide](docs/android-alpha.md) for highlights and installation details.
 
 ## Screenshots
 
-The screens use a demo profile called Athlete with a starter barbell plan.
+The screenshots use **Athlete** and demo training data. The GPS examples use a simulated run.
+
+[<img src=".github/assets/screens/alpha17-overview.webp" width="100%" alt="Eight IronLog Android screens showing Home, the exercise library, set logging, workout history, a saved GPS route, 3D replay, exercise progress, and training and weight trends">](docs/android-alpha.md)
 
 | Home | Plans | Logging a workout |
 | :---: | :---: | :---: |
@@ -52,11 +54,12 @@ These describe the native Android app. The web app covers the core strength flow
 - Warm-ups are calculated from the bar and plates in your gym profile.
 - Rest timers per exercise and set type. Pause, add 30 seconds or skip from the notification.
 - Supersets, exercise swaps and one-off target changes without editing the plan.
-- Minimize a workout and come back to it; a foreground notification keeps it running.
+- Minimize a workout and reopen it from the in-app shortcut. An opt-in workout island can show time, rest, and set progress over other apps.
 - Fix or back-fill finished workouts, including the date and duration.
 
 ### Plans
 
+- Search **1,733 built-in exercises** by name, alternate name, equipment, or muscle group. Add your own exercises as needed.
 - Start from the program library, build your own, or generate one with the AI plan creator.
 - Share a plan as a QR code and import one by scanning.
 - Rep ranges carry into logging, and progression suggestions say why they want more weight.
@@ -122,6 +125,6 @@ The Android app is Kotlin with Jetpack Compose, ObjectBox, WorkManager, Health C
 
 ## Status and license
 
-Before a store release IronLog still needs wider device testing, Play data-safety and Health Connect declarations, a final privacy and foreground-service review, and signing-key remediation. Known issues are tracked in the [app audit](docs/reviews/2026-08-31-ironlog-app-audit.md) and the [notification and settings audit](docs/reviews/2026-09-01-notification-feature-harmony-settings-audit.md).
+Before a Play Store release IronLog still needs wider device testing, Play data-safety and Health Connect declarations, a final privacy and foreground-service review, and signing-key remediation. Known issues are tracked in the [app audit](docs/reviews/2026-08-31-ironlog-app-audit.md) and the [notification and settings audit](docs/reviews/2026-09-01-notification-feature-harmony-settings-audit.md).
 
 First-party source is licensed under [Apache 2.0](LICENSE). The IronLog name, logo and original artwork are reserved. Third-party software, fonts, data and artwork keep their own terms; see [Third-party notices](THIRD_PARTY_NOTICES.md). Earlier releases keep the terms they shipped with.
