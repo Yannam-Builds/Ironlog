@@ -5,6 +5,7 @@
 [![Android CI](https://github.com/Yannam-Builds/Ironlog/actions/workflows/android.yml/badge.svg)](https://github.com/Yannam-Builds/Ironlog/actions/workflows/android.yml)
 [![IronLog Web](https://github.com/Yannam-Builds/Ironlog/actions/workflows/web-pages.yml/badge.svg)](https://github.com/Yannam-Builds/Ironlog/actions/workflows/web-pages.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-3C8D72)](LICENSE)
+[![Total release downloads](https://img.shields.io/github/downloads/Yannam-Builds/Ironlog/total?label=downloads&color=3C8D72)](https://github.com/Yannam-Builds/Ironlog/releases)
 
 [Web app](https://yannam-builds.github.io/Ironlog/app/) · [Android alpha APK](https://github.com/Yannam-Builds/Ironlog/releases/tag/v0.1.0-alpha.17) · [Screenshots](#screenshots) · [Features](#features) · [Build](#build)
 
