@@ -13,7 +13,7 @@ IronLog 0.1.0-alpha.21 is a testing release for Android 8.0 and up. If you alrea
 
 If you use cloud coaching, confirm your provider address and re-enter your API key in Settings → Intelligence → Cloud AI. Older keys need this step before IronLog can use them again.
 
-The [release tag](https://github.com/Yannam-Builds/Ironlog/tree/v0.1.0-alpha.21) contains the Android source for this build. The gallery below comes from alpha 17. GPS recovery was tested with simulated locations on an Android 15 emulator. Outdoor accuracy and manufacturer power-saving behavior still need field tests.
+The [release tag](https://github.com/Yannam-Builds/Ironlog/tree/v0.1.0-alpha.21) contains the Android source for this build. The gallery shows this release with demo data. The body-weight, rest-timer and widget pictures are from alpha 17. GPS recovery was tested with simulated locations on an Android 15 emulator. Outdoor accuracy and manufacturer power-saving behavior still need field tests.
 
 ## Strength training
 
@@ -23,7 +23,7 @@ The [release tag](https://github.com/Yannam-Builds/Ironlog/tree/v0.1.0-alpha.21)
 
 | Exercise library | Exercise progress | Body-weight trend |
 | --- | --- | --- |
-| <img src="../.github/assets/screens/alpha17-exercise-library.webp" width="220" alt="Exercise library with search and filters"> | <img src="../.github/assets/screens/alpha17-exercise-progress.webp" width="220" alt="Leg Press estimated one-rep max history"> | <img src="../.github/assets/screens/alpha17-body-weight.webp" width="300" alt="A 30-day weight trend with a moving average and a goal line"> |
+| <img src="../.github/assets/screens/alpha21-library.webp" width="220" alt="Exercise library with search and filters"> | <img src="../.github/assets/screens/alpha21-progress.webp" width="220" alt="Bench press estimated one-rep max history"> | <img src="../.github/assets/screens/alpha17-body-weight.webp" width="300" alt="A 30-day weight trend with a moving average and a goal line"> |
 
 ## Cardio and workouts on the go
 
@@ -37,7 +37,7 @@ The [release tag](https://github.com/Yannam-Builds/Ironlog/tree/v0.1.0-alpha.21)
 
 The gallery uses fictional training data and a simulated GPS run. The workout island image comes from its built-in rest preview.
 
-![Eight-screen IronLog feature gallery](../.github/assets/screens/alpha17-overview.webp)
+![Eight-screen IronLog feature gallery](../.github/assets/screens/alpha21-overview.webp)
 
 The GPS screenshots use maps from [OpenFreeMap](https://openfreemap.org/) and [OpenMapTiles](https://openmaptiles.org/), data from [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), and terrain from [Mapterhorn](https://mapterhorn.com/attribution/).
 

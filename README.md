@@ -81,31 +81,36 @@
 
 ## Screenshots
 
-These earlier Android screenshots use **Athlete** and demo training data. The GPS examples use a simulated run.
+These are screens from Android 0.1.0-alpha.21 with demo training data. **Alex** is made up, and the runs are simulated.
 
-[<img src=".github/assets/screens/alpha17-overview.webp" width="100%" alt="Eight IronLog Android screens showing Home, the exercise library, set logging, workout history, a saved GPS route, 3D replay, exercise progress, and training and weight trends">](docs/android-alpha.md)
+[<img src=".github/assets/screens/alpha21-overview.webp" width="100%" alt="Eight IronLog Android screens showing Home, set logging, the 3D muscle map, workout history, a saved GPS route, 3D replay, exercise progress and a run share card">](docs/android-alpha.md)
 
 | Home | Plans | Logging a workout |
 | :---: | :---: | :---: |
-| <img src=".github/assets/screens/preview-home-shift-green.webp" width="230" alt="Home with today's workout card, the recommended day and cardio shortcuts, Shift Green theme"> | <img src=".github/assets/screens/preview-plans-shift-green.webp" width="230" alt="Plans tab with the Novice Barbell Strength program and three training days"> | <img src=".github/assets/screens/preview-workout-onyx-green.webp" width="230" alt="Workout screen with previous-performance scope, warm-up controls and the set logger, Onyx Green theme"> |
+| <img src=".github/assets/screens/alpha21-home.webp" width="230" alt="Home with today's Push workout, its recovery estimate and cardio shortcuts"> | <img src=".github/assets/screens/alpha21-plans.webp" width="230" alt="Plans tab with the Four-Day Strength program and its four training days"> | <img src=".github/assets/screens/alpha21-workout.webp" width="230" alt="Workout screen with a logged bench press set, warm-up controls and the rest timer"> |
 | Today's workout is picked from your plan and recovery. | Switch programs or start any day. | Previous sets and warm-ups sit next to the logger. |
+
+| 3D muscle map | History | Exercise progress |
+| :---: | :---: | :---: |
+| <img src=".github/assets/screens/alpha21-muscles.webp" width="230" alt="Rotated 3D muscle map in Recovery colors, with red quads and green upper-body muscles"> | <img src=".github/assets/screens/alpha21-history.webp" width="230" alt="Workout history with filters for strength and cardio"> | <img src=".github/assets/screens/alpha21-progress.webp" width="230" alt="Bench press progress with an estimated one-rep max of 104 kg and a line chart"> |
+| Turn it, zoom in or tap a muscle. Colors are estimates. | Lifts and cardio share one log. | Estimated 1RM, load, reps and volume. |
 
 | Saved run | 2D replay | 3D replay |
 | :---: | :---: | :---: |
-| <img src=".github/assets/screens/preview-cardio-map.webp" width="230" alt="Saved 4.12 km run in Central Park on a dark map with split markers"> | <img src=".github/assets/screens/preview-replay-2d.webp" width="230" alt="Top-down replay of the same route, scrubbed partway through the run"> | <img src=".github/assets/screens/preview-replay-3d.webp" width="230" alt="The same route replayed on a tilted 3D terrain map with a follow camera"> |
+| <img src=".github/assets/screens/alpha21-run.webp" width="230" alt="Saved 9.53 km run around Central Park on a dark map with split markers"> | <img src=".github/assets/screens/alpha21-replay-2d.webp" width="230" alt="Top-down replay of the same route, scrubbed partway through the run"> | <img src=".github/assets/screens/alpha21-replay-3d.webp" width="230" alt="The same route replayed on a tilted 3D map with a follow camera"> |
 | Route, splits, pace and time. | Scrub to any moment of the run. | Follow it again on terrain. |
 
-| Share Studio | Exported card | Photo card |
+| Share Studio | Exercise library | Iron Ledger |
 | :---: | :---: | :---: |
-| <img src=".github/assets/screens/preview-cardio-studio.webp" width="230" alt="Share Studio with route, pace and time layout controls over a transparent background"> | <a href=".github/assets/screens/preview-cardio-share.png"><img src=".github/assets/screens/preview-cardio-share.webp" width="230" alt="Exported transparent share card with distance, pace, time and the route with its endpoints hidden"></a> | <img src=".github/assets/screens/preview-cardio-photo.webp" width="230" alt="Share card with a post-run selfie behind the route and run stats"> |
-| Choose what the card shows. | Transparent PNG, endpoints hidden. | Put a photo behind the route. |
+| <img src=".github/assets/screens/alpha21-share.webp" width="230" alt="Share Studio with a run card showing distance, pace, time and the route"> | <img src=".github/assets/screens/alpha21-library.webp" width="230" alt="Exercise library with 1,733 exercises, search and filters"> | <img src=".github/assets/screens/alpha21-ledger.webp" width="230" alt="Iron Ledger with a Titanium grade, level progress and the training event log"> |
+| Choose what the card shows, then save or share it. | Search 1,733 exercises or add your own. | Logged training earns XP toward the next grade. |
 
-| Onyx Green | Midnight Blue | Theme picker |
+| Light | AMOLED | Theme picker |
 | :---: | :---: | :---: |
-| <img src=".github/assets/screens/preview-resume-onyx-green.webp" width="230" alt="A minimized workout on Home in the pure-black Onyx Green theme"> | <img src=".github/assets/screens/preview-resume-midnight-blue.webp" width="230" alt="A minimized workout on Home in the navy Midnight Blue theme"> | <img src=".github/assets/screens/preview-appearance-midnight-blue.webp" width="230" alt="Appearance settings comparing Shift Green, Onyx Green and Midnight Blue"> |
-| Minimize a workout and pick it up later. | One of fifteen themes. | Preview themes before you switch. |
+| <img src=".github/assets/screens/alpha21-home-light.webp" width="230" alt="Home in the Periwinkle accent on the Light surface"> | <img src=".github/assets/screens/alpha21-home-amoled.webp" width="230" alt="Home in the Mint accent on the pure-black AMOLED surface"> | <img src=".github/assets/screens/alpha21-themes.webp" width="230" alt="Appearance settings with twenty accent colors, Wallpaper, and Grey, AMOLED and Light surfaces"> |
+| Periwinkle on Light. | Mint on black. | Twenty accents plus wallpaper colors, on three surfaces. |
 
-The run is simulated, recorded in the Android QA build on a Galaxy S25 Ultra. The portrait on the photo card is AI-generated. Maps by [OpenFreeMap](https://openfreemap.org/) and [OpenMapTiles](https://openmaptiles.org/), data [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright), terrain credited by [Mapterhorn](https://mapterhorn.com/attribution/).
+The screenshots come from a demo build of the alpha.21 source in an Android emulator. Maps by [OpenFreeMap](https://openfreemap.org/) and [OpenMapTiles](https://openmaptiles.org/), data [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright), terrain credited by [Mapterhorn](https://mapterhorn.com/attribution/).
 
 ## Features
 
