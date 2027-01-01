@@ -170,24 +170,32 @@ object WorkoutNotificationActionInbox {
         now: WorkoutClockSnapshot,
         enqueueUiSync: Boolean = true,
         expectedRestEndWallMs: Long? = null,
+        expectedRestRevision: String? = null,
+        store: io.objectbox.BoxStore = ObjectBox.store,
     ): WorkoutRestControlResult {
-        val result = ObjectBox.store.callInTx {
+        val result = store.callInTx {
             if (sessionId.isBlank() || actionId !in setOf(
                 NotificationActionRouter.Actions.SKIP_REST,
                 NotificationActionRouter.Actions.ADD_30S,
                 NotificationActionRouter.Actions.PAUSE_REST,
+                NotificationActionRouter.Actions.RESUME_REST,
             )
             ) return@callInTx WorkoutRestControlResult(false)
 
-        val box = ObjectBox.store.boxFor(AppSettingEntity::class.java)
+        val box = store.boxFor(AppSettingEntity::class.java)
         if (find(box, "active_workout_id")?.value != sessionId) {
             return@callInTx WorkoutRestControlResult(false)
         }
         val persisted = readDeadline(box)
         val persistedPausedMs = find(box, WorkoutTimerSettingKeys.REST_PAUSED_REMAINING_MS)
             ?.value?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+        if (expectedRestRevision != null && (expectedRestRevision.isBlank() ||
+                find(box, WorkoutTimerSettingKeys.REST_REVISION)?.value != expectedRestRevision)) {
+            return@callInTx WorkoutRestControlResult(false)
+        }
         if (expectedRestEndWallMs != null &&
-            (expectedRestEndWallMs <= 0L || persisted.wallEndMs != expectedRestEndWallMs)
+            (persisted.wallEndMs != expectedRestEndWallMs ||
+                (expectedRestEndWallMs <= 0L && (expectedRestRevision == null || persistedPausedMs <= 0L)))
         ) {
             return@callInTx WorkoutRestControlResult(false)
         }
@@ -195,6 +203,7 @@ object WorkoutNotificationActionInbox {
             ?.remainingMs(now)?.coerceAtLeast(0L) ?: 0L
         val mayApply = when (actionId) {
             NotificationActionRouter.Actions.PAUSE_REST -> activeRemainingMs > 0L
+            NotificationActionRouter.Actions.RESUME_REST -> activeRemainingMs == 0L && persistedPausedMs > 0L
             NotificationActionRouter.Actions.ADD_30S,
             NotificationActionRouter.Actions.SKIP_REST ->
                 activeRemainingMs > 0L || persistedPausedMs > 0L
@@ -209,6 +218,8 @@ object WorkoutNotificationActionInbox {
                 WorkoutTimerDeadline(0L, 0L, -1) to 0L
             NotificationActionRouter.Actions.PAUSE_REST ->
                 WorkoutTimerDeadline(0L, 0L, -1) to activeRemainingMs
+            NotificationActionRouter.Actions.RESUME_REST ->
+                WorkoutTimerClock.deadlineAfter(now, persistedPausedMs) to 0L
             else -> if (persistedPausedMs > 0L) {
                 WorkoutTimerDeadline(0L, 0L, -1) to
                     (persistedPausedMs.coerceAtMost(Long.MAX_VALUE - 30_000L) + 30_000L)
@@ -222,6 +233,7 @@ object WorkoutNotificationActionInbox {
         putSetting(box, WorkoutTimerSettingKeys.REST_END_WALL_MS, next.wallEndMs, now.wallTimeMs)
         putSetting(box, WorkoutTimerSettingKeys.REST_END_ELAPSED_MS, next.elapsedEndMs, now.wallTimeMs)
         putSetting(box, WorkoutTimerSettingKeys.REST_BOOT_COUNT, next.bootCount.toLong(), now.wallTimeMs)
+        advanceRestRevision(box, now.wallTimeMs)
         putSetting(
             box,
             WorkoutTimerSettingKeys.REST_PAUSED_REMAINING_MS,
@@ -330,4 +342,18 @@ object WorkoutNotificationActionInbox {
         if (remaining == null) box.remove(row) else put(box, row, remaining, nowMs)
     }
 
+}
+
+/** Called inside the same write transaction as every rest-state mutation. Never reuse old capabilities. */
+internal fun advanceRestRevision(box: io.objectbox.Box<AppSettingEntity>, nowMs: Long): String {
+    val row = box.query(AppSettingEntity_.key.equal(WorkoutTimerSettingKeys.REST_REVISION))
+        .build().use { it.findFirst() }
+    val revision = java.util.UUID.randomUUID().toString()
+    box.put((row ?: AppSettingEntity()).apply {
+        key = WorkoutTimerSettingKeys.REST_REVISION
+        value = revision
+        valueType = "string"
+        updatedAt = nowMs
+    })
+    return revision
 }

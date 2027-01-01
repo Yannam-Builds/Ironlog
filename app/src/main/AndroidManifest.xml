@@ -6,8 +6,13 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Opt-in workout island drawn over other apps while a workout runs (Settings > Notifications). -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.health.READ_SLEEP" />
     <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />
     <uses-permission android:name="android.permission.health.READ_HEART_RATE_VARIABILITY" />
@@ -29,6 +34,11 @@
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/Theme.IronLog">
+        <!-- Private camera flow only; imported QR content is validated and confirmed in Plans. -->
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            android:exported="false"
+            tools:remove="android:screenOrientation" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -43,6 +53,11 @@
             android:exported="false"
             android:noHistory="true"
             android:theme="@android:style/Theme.NoDisplay" />
+        <service
+            android:name=".services.location.CardioRecordingService"
+            android:foregroundServiceType="location"
+            android:exported="false" />
+        <receiver android:name=".services.location.CardioNotificationActionReceiver" android:exported="false" />
         <service
             android:name=".services.WorkoutForegroundService"
             android:foregroundServiceType="specialUse"
@@ -100,7 +115,7 @@
         <receiver
             android:name=".widget.BadgeWidgetReceiver"
             android:exported="true"
-            android:label="Forge Fox Streak">
+            android:label="@string/widget_iron_ledger">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -111,7 +126,7 @@
         <receiver
             android:name=".widget.DashboardWidgetReceiver"
             android:exported="true"
-            android:label="Forge Fox Wide">
+            android:label="@string/widget_next_workout">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
@@ -122,13 +137,29 @@
         <receiver
             android:name=".widget.WarRoomWidgetReceiver"
             android:exported="true"
-            android:label="Forge Fox Status">
+            android:label="@string/widget_training_week">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/warroom_widget_info" />
+        </receiver>
+
+        <receiver android:name=".widget.BodyWeightWidgetReceiver"
+            android:exported="true" android:label="@string/widget_body_weight">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/body_weight_widget_info" />
+        </receiver>
+
+        <receiver android:name=".widget.TrainingSummaryWidgetReceiver"
+            android:exported="true" android:label="@string/widget_weekly_activity">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/training_summary_widget_info" />
         </receiver>
     </application>
 </manifest>

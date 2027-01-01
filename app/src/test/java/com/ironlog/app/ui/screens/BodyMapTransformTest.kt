@@ -46,4 +46,16 @@ class BodyMapTransformTest {
         assertEquals(front.scale, back.scale, 0.0001f)
         assertEquals((300f - backViewBox.width * back.scale) / 2f, back.offsetX, 0.0001f)
     }
+    @Test
+    fun `negative head and lowest foot bounds remain inside measured viewport`() {
+        val envelope = ViewBox(x = -40f, y = -120f, width = 720f, height = 1800f)
+        for (width in listOf(160f, 320f, 600f)) {
+            val height = width * 2.5f
+            val transform = computeBodyTransform(width, height, envelope)
+            val top = transform.offsetY + (-120f - envelope.y) * transform.scale
+            val bottom = transform.offsetY + (1680f - envelope.y) * transform.scale
+            assertEquals(0f, top, 0.0001f)
+            org.junit.Assert.assertTrue(bottom <= height)
+        }
+    }
 }

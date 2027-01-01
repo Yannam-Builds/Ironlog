@@ -24,6 +24,9 @@ import com.ironlog.app.ui.theme.Text
 import com.ironlog.app.widget.WidgetUpdateWorker
 import java.time.Instant
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import com.ironlog.app.util.formatDurationShort
+import com.ironlog.app.util.formatWeightFromKg
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
 
@@ -41,7 +44,7 @@ private suspend fun dismissReminderAfterHistoricalWorkoutSave(context: android.c
 }
 
 @Composable
-internal fun HistoricalWorkoutEntryHost(initialDate: String, weightUnit: String, onDismiss: () -> Unit) {
+internal fun HistoricalWorkoutEntryHost(initialDate: String, weightUnit: String, onDismiss: () -> Unit, editingEntry: HistoryEntry? = null) {
     val context = LocalContext.current.applicationContext
     val repo = remember { WorkoutRepository() }
     val library = remember { ExerciseRepository() }
@@ -78,6 +81,19 @@ internal fun HistoricalWorkoutEntryHost(initialDate: String, weightUnit: String,
     HistoricalWorkoutEditor(initialDate = initialDate, choices = choices, weightUnit = weightUnit,
         initialDetailed = false, now = Instant.ofEpochMilli(now), zoneId = zone, libraryStatus = libraryStatus,
         onDismiss = onDismiss, onViewExisting = { viewId = it },
+        existingEntry = editingEntry,
+        onSaveEdited = { updated ->
+            historyRepo.updateCompletedWorkout(requireNotNull(editingEntry), updated)
+            dismissReminderAfterHistoricalWorkoutSave(context)
+            runCatching { WidgetUpdateWorker.enqueueOneTime(context) }
+            onDismiss()
+        },
+        onDeleteExisting = {
+            historyRepo.deleteWorkout(requireNotNull(editingEntry).id)
+            dismissReminderAfterHistoricalWorkoutSave(context)
+            runCatching { WidgetUpdateWorker.enqueueOneTime(context) }
+            onDismiss()
+        },
         onSave = { input, allowSameDay ->
             repo.saveHistoricalWorkout(input, zone, allowSameDay).also { result ->
                 if (result is HistoricalWorkoutSaveResult.Saved) {
@@ -100,13 +116,26 @@ internal fun HistoricalWorkoutEntryHost(initialDate: String, weightUnit: String,
         text = { Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
             val entry = existing
             if (entry == null) Text(viewError ?: "Loading…") else {
-                Text("${com.ironlog.app.domain.gamification.parseHistoryInstant(entry.date, zone)?.atZone(zone)} · ${entry.duration / 60} min")
+                val dateLabel = com.ironlog.app.domain.gamification.parseHistoryInstant(entry.date, zone)?.let {
+                    DateTimeFormatter.ofPattern("d MMM yyyy · HH:mm").withZone(zone).format(it)
+                } ?: "Unknown date"
+                Text("$dateLabel · ${entry.duration / 60} min")
                 entry.summaryText?.let { Text(it) }
                 entry.exercises.forEach { exercise ->
                     Text(exercise.name)
                     exercise.note?.let { Text(it) }
                     exercise.sets.forEachIndexed { index, set ->
-                        Text("Set ${index + 1}: ${set.weight} × ${set.reps} · ${set.type}")
+                        val reps = java.text.DecimalFormat("0.##").format(set.reps)
+                        val values = when (TrainingSetPolicy.tracking(exercise)) {
+                            TrackingMode.DURATION -> formatDurationShort(set.reps)
+                            TrackingMode.WEIGHTED_DURATION -> "${formatWeightFromKg(set.weight, weightUnit)} · ${formatDurationShort(set.reps)}"
+                            TrackingMode.DURATION_DISTANCE -> "${java.text.DecimalFormat("0.##").format(set.weight)} km · ${formatDurationShort(set.reps)}"
+                            TrackingMode.BODYWEIGHT_REPS -> "$reps reps · bodyweight"
+                            TrackingMode.ADDED_LOAD_REPS -> "+${formatWeightFromKg(set.weight, weightUnit)} × $reps"
+                            TrackingMode.ASSISTED_REPS -> "${formatWeightFromKg(set.weight, weightUnit)} assistance × $reps"
+                            else -> "${formatWeightFromKg(set.weight, weightUnit)} × $reps"
+                        }
+                        Text("Set ${index + 1}: $values · ${set.type}")
                         Text("RPE ${set.rpe ?: "—"} · RIR ${set.rir ?: "—"}")
                         set.note?.let { Text(it) }
                     }

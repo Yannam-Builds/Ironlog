@@ -1,5 +1,7 @@
 package com.ironlog.app.ui.screens
 
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
 import com.ironlog.app.ui.theme.appSpacedBy
 
 import androidx.compose.animation.core.Animatable
@@ -20,7 +22,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.ironlog.app.ui.context.useTheme
@@ -36,7 +37,7 @@ private const val TOTAL_NAT_W = IRON_NAT_W + LOG_NAT_W  // 595
 @Composable
 fun SplashScreen(onFinish: () -> Unit) {
     val c = useTheme()
-    val sw = LocalConfiguration.current.screenWidthDp.toFloat()
+    val sw = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }.value
 
     // Match RN sizing: total logo = 52 % of screen width
     val scale  = (sw * 0.52f) / TOTAL_NAT_W

@@ -432,6 +432,51 @@ class NotificationCandidatePolicyTest {
         assertFalse(candidates.any { it.key == "streak_preserve" })
     }
 
+    @Test
+    fun `selected Monday prompts early in week and safe Tuesday rest does not warn`() {
+        val zone = java.time.ZoneId.of("UTC")
+        val monday = java.time.ZonedDateTime.of(2026, 10, 19, 12, 0, 0, 0, zone).toInstant()
+        putSetting("ironlog_settings", "{\"weeklyGoalDays\":3,\"trainingDayIndices\":[0,2,4]}", "json")
+        val previous = listOf(1L, 3L, 5L).mapIndexed { index, days ->
+            creditedProof("last-week-$index", monday.minusSeconds(days * 86_400L))
+        }
+        val mondayCandidates = SmartCandidateGenerator.buildCandidates(store, monday.toEpochMilli(), zone, previous)
+        assertTrue(mondayCandidates.any { it.key == "train_reminder_plan_aware" })
+        val tuesdayCandidates = SmartCandidateGenerator.buildCandidates(store,
+            monday.plusSeconds(86_400L).toEpochMilli(), zone,
+            previous + creditedProof("monday", monday))
+        assertFalse(tuesdayCandidates.any { it.key == "train_reminder_plan_aware" || it.key == "streak_preserve" })
+    }
+
+    @Test
+    fun `missed training days allow catch up on rest day when scheduled opportunities are insufficient`() {
+        val zone = java.time.ZoneId.of("UTC")
+        val tuesday = java.time.ZonedDateTime.of(2026, 10, 20, 12, 0, 0, 0, zone).toInstant()
+        putSetting("ironlog_settings", "{\"weeklyGoalDays\":3,\"trainingDayIndices\":[0,2,4]}", "json")
+        val candidates = SmartCandidateGenerator.buildCandidates(store, tuesday.toEpochMilli(), zone, emptyList())
+        assertTrue(candidates.any { it.key == "train_reminder_plan_aware" })
+    }
+
+    @Test
+    fun `training opt out also suppresses bodyweight reminders`() {
+        val zone = java.time.ZoneId.of("UTC")
+        val now = java.time.ZonedDateTime.of(2026, 10, 20, 12, 0, 0, 0, zone).toInstant()
+        putSetting("training_reminders_enabled", "false", "boolean")
+        val candidates = SmartCandidateGenerator.buildCandidates(store, now.toEpochMilli(), zone,
+            listOf(meaningfulHistory("prior", now.minusSeconds(86_400L).toEpochMilli())))
+        assertFalse(candidates.any { it.key == "bw_reminder" })
+    }
+
+    @Test
+    fun `two credited sessions on one date do not replace two protected training days`() {
+        val zone = java.time.ZoneId.of("UTC")
+        val monday = java.time.ZonedDateTime.of(2026, 10, 19, 8, 0, 0, 0, zone).toInstant()
+        putSetting("ironlog_settings", "{\"weeklyGoalDays\":2,\"trainingDayIndices\":[0,2]}", "json")
+        val history = listOf(creditedProof("first", monday), creditedProof("second", monday.plusSeconds(3_600)))
+        val candidates = SmartCandidateGenerator.buildCandidates(store, monday.plusSeconds(2 * 86_400L).toEpochMilli(), zone, history)
+        assertTrue(candidates.any { it.key == "train_reminder_plan_aware" })
+    }
+
     private fun creditedProof(id: String, at: java.time.Instant): HistoryEntry = HistoryEntry(
         id = id,
         name = "Qualifying session",

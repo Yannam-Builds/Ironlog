@@ -22,7 +22,7 @@ class SettingsMutationHarmonyContractTest {
 
         assertTrue(block.contains("withContext(NonCancellable)"))
         assertTrue(block.contains("CloudAiKeyStore.save"))
-        assertTrue(block.contains("CloudAiKeyStore.clear"))
+        assertTrue(block.contains("CloudAiKeyStore.storeCredential"))
         assertTrue(block.contains("vm.mutateSettings"))
     }
 

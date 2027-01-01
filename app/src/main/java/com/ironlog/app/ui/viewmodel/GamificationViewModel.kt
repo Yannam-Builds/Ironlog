@@ -30,10 +30,6 @@ import com.ironlog.app.domain.gamification.IronLedgerEngine
 import com.ironlog.app.domain.gamification.IronLedgerSnapshot
 import com.ironlog.app.domain.gamification.IronLedgerStats
 import com.ironlog.app.domain.gamification.RpgStats
-import com.ironlog.app.domain.gamification.StatEngine
-import com.ironlog.app.domain.gamification.StreakEngine
-import com.ironlog.app.domain.gamification.XpAction
-import com.ironlog.app.domain.gamification.XpEngine
 import com.ironlog.app.domain.gamification.buildDailyProofSummary
 import com.ironlog.app.domain.gamification.CreditedProof
 import com.ironlog.app.domain.gamification.dailyWorkoutStreakDays
@@ -60,6 +56,8 @@ data class XpLogEntry(
     val title: String,
     val detail: String,
     val xp: Int,
+    val occurredAt: Long? = null,
+    val sourceId: String = "",
 )
 
 data class GamificationUiState(
@@ -67,7 +65,7 @@ data class GamificationUiState(
     val xpInLevel: Long = 0L,
     val xpForNextLevel: Long = 100L,
     val totalXp: Long = 0L,
-    val rank: String = "E",
+    val rank: String = IronGrade.UNCALIBRATED.label,
     val dailyStreakDays: Int = 0,
     val streakWeeks: Int = 0,
     val stats: RpgStats = RpgStats(),
@@ -164,11 +162,17 @@ class GamificationViewModel(
     private val clock: java.time.Clock = java.time.Clock.systemDefaultZone(),
 ) : AndroidViewModel(application) {
 
-    private val xpEngine = XpEngine()
-    private val statEngine = StatEngine()
-    private val streakEngine = StreakEngine()
-    private val ledgerEngine = IronLedgerEngine()
     private val mutationMutex = Mutex()
+    private data class PresentationEvidence(
+        val history: List<HistoryEntry>,
+        val hasPlan: Boolean,
+        val activeWorkoutLabel: String?,
+        val painFlags: Set<String>,
+        val manualInputJson: String?,
+        val capturedAt: java.time.Instant,
+        val nextPersistenceAt: java.time.Instant,
+    )
+    private var presentationEvidence: PresentationEvidence? = null
     private val settingsRepo = SettingsRepository(boxStore.boxFor(com.ironlog.app.data.objectbox.AppSettingEntity::class.java))
 
     private val profileBox get() = boxStore.boxFor(GamificationProfileEntity::class.java)
@@ -180,7 +184,7 @@ class GamificationViewModel(
 
     init {
         loadProfile()
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(com.ironlog.app.data.objectbox.DatabaseIo) {
             com.ironlog.app.data.repository.observeEntityChanges({ boxStore },
                 com.ironlog.app.data.objectbox.WorkoutEntity::class.java,
                 com.ironlog.app.data.objectbox.WorkoutExerciseEntity::class.java,
@@ -190,13 +194,13 @@ class GamificationViewModel(
                 AthleteCalibrationEntity::class.java, PlanEntity::class.java,
             ).collect { refreshFromHistory(emptyList(), 4).join() }
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            settingsRepo.observeStrings(setOf("ironlog_settings", "manual_recovery_input", "active_workout_day_name",
+        viewModelScope.launch(com.ironlog.app.data.objectbox.DatabaseIo) {
+            settingsRepo.observeStrings(setOf("ironlog_settings", "manual_recovery_input", "active_workout_day_name", "active_workout_id",
                 "gamification_rest_timer_used", "gamification_user_created_plan") +
-                com.ironlog.app.domain.intelligence.RECOVERY_REGIONS.map { "pain_flag_$it" })
+                com.ironlog.app.domain.intelligence.RECOVERY_PAIN_REGIONS.map { "pain_flag_$it" })
                 .collect { refreshFromHistory(emptyList(), 4).join() }
         }
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(com.ironlog.app.data.objectbox.DatabaseIo) {
             CloudAiKeyStore.revision.collect { refreshFromHistory(emptyList(), 4).join() }
         }
     }
@@ -212,39 +216,12 @@ class GamificationViewModel(
     fun loadProfile() { refreshFromHistory(emptyList(), 4) }
 
     /**
-     * Award XP for an action. Persists to ObjectBox and refreshes UI state.
-     */
-    @Deprecated("Use a durable, idempotent bonus ledger event", level = DeprecationLevel.ERROR)
-    private fun awardXp(action: XpAction) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val profile = getOrCreateProfile()
-            val gained = xpEngine.xpForAction(action)
-            profile.totalXp += gained
-            profile.weeklyXp += gained
-            profile.level = xpEngine.levelFromTotalXp(profile.totalXp)
-            profile.xpInLevel = xpEngine.xpInCurrentLevel(profile.totalXp)
-            profile.rank = xpEngine.rankForLevel(profile.level)
-            profileBox.put(profile)
-            // Update only the XP/level fields — preserve xpLogs, ledgerStats, etc. from refreshFromHistory
-            _uiState.update { current ->
-                current.copy(
-                    level = profile.level,
-                    xpInLevel = profile.xpInLevel,
-                    xpForNextLevel = xpEngine.xpForLevel(profile.level),
-                    totalXp = profile.totalXp,
-                    rank = profile.rank,
-                )
-            }
-        }
-    }
-
-    /**
      * Recompute streak, stats, and refresh profile from history.
      * Call this after every workout completion.
      */
     @Suppress("UNUSED_PARAMETER")
     fun refreshFromHistory(history: List<HistoryEntry>, weeklyGoal: Int): kotlinx.coroutines.Job =
-        viewModelScope.launch(Dispatchers.IO) {
+        viewModelScope.launch(com.ironlog.app.data.objectbox.DatabaseIo) {
             mutationMutex.withLock {
                 try {
                     refreshFromHistoryNow()
@@ -257,9 +234,38 @@ class GamificationViewModel(
             }
         }
 
-    private fun refreshFromHistoryNow() {
+    /** Ordinary clock ticks use cached evidence and never write ObjectBox or enqueue widgets. */
+    fun refreshForClock(nowEpochMs: Long): kotlinx.coroutines.Job = viewModelScope.launch(com.ironlog.app.data.objectbox.DatabaseIo) {
+        mutationMutex.withLock {
+            try {
+                val now = java.time.Instant.ofEpochMilli(nowEpochMs)
+                val evidence = presentationEvidence
+                if (evidence == null || now.isBefore(evidence.capturedAt) || !now.isBefore(evidence.nextPersistenceAt)) {
+                    refreshFromHistoryNow(now)
+                    WidgetUpdateWorker.enqueueOneTime(getApplication())
+                } else {
+                    val daily = buildDailyProofSummary(evidence.history, evidence.hasPlan, evidence.activeWorkoutLabel,
+                        computeReadinessScore(evidence.history, evidence.painFlags,
+                            com.ironlog.app.domain.intelligence.RecoveryCheckInCodec.decode(evidence.manualInputJson, nowEpochMs),
+                            nowEpochMs, clock.zone),
+                        nowEpochMs, evidence.painFlags, clock.zone)
+                    _uiState.update { it.copy(
+                        dailyProofStatus = daily.status, dailyProofHeadline = daily.headline,
+                        dailyProofDetail = daily.detail, dailyProofPrimaryActionLabel = daily.primaryActionLabel,
+                        dailyProofPrimaryRoute = daily.primaryRoute, foxExpressionId = daily.foxExpressionId,
+                    ) }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                _uiState.update { it.copy(refreshError = "Progress could not refresh. Your saved workouts are safe; retry from the Ledger.") }
+            }
+        }
+    }
+
+    private fun refreshFromHistoryNow(nowOverride: java.time.Instant? = null) {
+        var nextPresentation: PresentationEvidence? = null
         val committed = com.ironlog.app.data.repository.recomputeGamificationAtomically(boxStore) { history ->
-            val capturedClock = java.time.Clock.fixed(clock.instant(), clock.zone)
+            val capturedClock = java.time.Clock.fixed(nowOverride ?: clock.instant(), clock.zone)
             val now = capturedClock.instant()
             val nowEpochMs = capturedClock.millis()
             val zone = capturedClock.zone
@@ -314,15 +320,26 @@ class GamificationViewModel(
             // An event failure escapes and rolls back profile, bonus migration and event invalidations together.
             persistLedgerEvents(snapshot.events)
             com.ironlog.app.data.repository.commitGamificationProfile(boxStore, profile, snapshot.totalXp, history, weeklyGoal, capturedClock)
-            val painFlags = com.ironlog.app.domain.intelligence.RECOVERY_REGIONS.filter {
+            val painFlags = com.ironlog.app.domain.intelligence.RECOVERY_PAIN_REGIONS.filter {
                 settingsRepo.getStringBlocking("pain_flag_$it") == "true"
             }.toSet()
-            val manual = com.ironlog.app.domain.intelligence.RecoveryCheckInCodec.decode(
-                settingsRepo.getStringBlocking("manual_recovery_input"), nowEpochMs)
-            val daily = buildDailyProofSummary(history, hasAnyPlan(),
-                settingsRepo.getStringBlocking("active_workout_day_name"),
+            val manualInputJson = settingsRepo.getStringBlocking("manual_recovery_input")
+            val manual = com.ironlog.app.domain.intelligence.RecoveryCheckInCodec.decode(manualInputJson, nowEpochMs)
+            val hasPlan = hasAnyPlan()
+            val activeId = settingsRepo.getStringBlocking("active_workout_id")?.takeIf(String::isNotBlank)
+            val activeWorkout = activeId?.let { uid ->
+                boxStore.boxFor(com.ironlog.app.data.objectbox.WorkoutEntity::class.java)
+                    .query(com.ironlog.app.data.objectbox.WorkoutEntity_.uid.equal(uid)).build().use { it.findFirst() }
+                    ?.takeIf { it.status == "active" }
+            }
+            val activeLabel = activeWorkout?.let {
+                settingsRepo.getStringBlocking("active_workout_day_name")?.takeIf(String::isNotBlank) ?: "Workout in progress"
+            }
+            val daily = buildDailyProofSummary(history, hasPlan, activeLabel,
                 computeReadinessScore(history, painFlags, manual, nowEpochMs, zone),
                 nowEpochMs, painFlags, zone)
+            nextPresentation = PresentationEvidence(history, hasPlan, activeLabel, painFlags, manualInputJson, now,
+                com.ironlog.app.domain.gamification.nextLedgerPersistenceBoundary(history, now, zone))
             GamificationUiState(
                 level = profile.level, xpInLevel = profile.xpInLevel,
                 xpForNextLevel = if (profile.level >= 100) 0L else engine.xpForLevel(profile.level),
@@ -334,8 +351,9 @@ class GamificationViewModel(
                 latestBadgeTitle = com.ironlog.app.domain.gamification.latestEarnedBadgeId(profile.unlockedBadges, profile.badgeUnlocksJson)
                     ?.let(::displayTitleForBadgeId),
                 integrityScore = snapshot.integrityScore,
-                xpLogs = bonusEvents.sortedByDescending { it.occurredAt }.map(::bonusEventLogEntry) +
-                    snapshot.events.map { XpLogEntry(it.kind, it.title, it.detail, it.xp) },
+                xpLogs = chronologicalXpLogs(bonusEvents.map(::bonusEventLogEntry) +
+                    snapshot.events.map { XpLogEntry(it.kind, it.title, it.detail, it.xp,
+                        com.ironlog.app.domain.gamification.parseHistoryInstant(it.occurredAt, zone)?.toEpochMilli(), it.sourceId) }),
                 nextGradeLabel = snapshot.nextGrade?.label, nextGradeGates = snapshot.nextGradeGates,
                 ledgerStats = snapshot.stats, dailyProofStatus = daily.status,
                 dailyProofHeadline = daily.headline, dailyProofDetail = daily.detail,
@@ -345,6 +363,7 @@ class GamificationViewModel(
                     .optInt(currentIsoWeekKey(now.atZone(zone).toLocalDate())) > 0,
             )
         }
+        presentationEvidence = nextPresentation
         _uiState.value = committed
     }
 
@@ -354,7 +373,7 @@ class GamificationViewModel(
     suspend fun completeRecoveryCircuit(
         isoWeekKey: String,
         circuitId: String,
-    ): com.ironlog.app.data.repository.RecoveryCircuitResult = kotlinx.coroutines.withContext(Dispatchers.IO) {
+    ): com.ironlog.app.data.repository.RecoveryCircuitResult = kotlinx.coroutines.withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         mutationMutex.withLock {
             val result = com.ironlog.app.data.repository.RecoveryCircuitRepository(boxStore, clock).complete(isoWeekKey, circuitId)
             refreshFromHistoryNow()
@@ -373,6 +392,8 @@ class GamificationViewModel(
             title = metadata.optString("title").ifBlank { "Bonus XP" },
             detail = metadata.optString("detail").ifBlank { "XP earned outside workout proof" },
             xp = event.xpDelta,
+            occurredAt = event.occurredAt.takeIf { it > 0L },
+            sourceId = event.eventId,
         )
     }
 
@@ -458,7 +479,7 @@ class GamificationViewModel(
             intelligenceMode = canonicalIntelligenceMode(settingsJson.optString("intelligenceMode")),
             baseUrl = settingsJson.optString("cloudAiBaseUrl"),
             modelName = settingsJson.optString("cloudAiModelName"),
-            apiKey = CloudAiKeyStore.load(getApplication(), providerPreset),
+            apiKey = CloudAiKeyStore.load(getApplication(), providerPreset, settingsJson.optString("cloudAiBaseUrl")),
         )
         val goalMode = settingsJson.optString("goalMode").ifBlank { "hypertrophy" }
         val goalModesUsed = recordGoalMode(goalMode, verifiedHistory, capturedClock)
@@ -531,9 +552,6 @@ class GamificationViewModel(
         val latest = unlockedBadges.lastOrNull() ?: return titleForGrade(grade)
         return displayTitleForBadgeId(latest)
     }
-
-    private fun badgeTitleForId(id: String): String =
-        BadgeDefinitions.all.firstOrNull { it.id == id }?.title ?: id
 
     private fun displayTitleForBadgeId(id: String): String = com.ironlog.app.domain.gamification.earnedBadgeTitle(id)
 

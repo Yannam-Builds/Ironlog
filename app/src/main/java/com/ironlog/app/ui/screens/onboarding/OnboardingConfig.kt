@@ -1,22 +1,6 @@
 package com.ironlog.app.ui.screens.onboarding
 
-import androidx.compose.ui.graphics.Color
-
 object OnboardingConfig {
-
-    // Onboarding shares the default IronLog product identity instead of
-    // introducing a disconnected purple mini-theme.
-    val accentBlue = Color(0xFFFF6A2A)
-    val accentGold = Color(0xFFFFC96B)
-    val bgDark = Color(0xFF100F0E)
-    val surfaceDark = Color(0xFF1D1A18)
-    val surfaceRaised = Color(0xFF27221F)
-    val cardBorder = Color(0xFF3B342F)
-    val textPrimary = Color(0xFFF6EFEA)
-    val textMuted = Color(0xFFC4B7AE)
-    val textFaint = Color(0xFF887A71)
-    val grantedColor = Color(0xFF71D6A4)
-    val deniedColor = Color(0xFFFF8A7A)
 
     enum class AiProvider(val key: String, val displayName: String, val baseUrl: String, val apiFormat: String) {
         GEMINI("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "openai"),
@@ -96,31 +80,16 @@ object OnboardingConfig {
     const val AI_STUDIO_URL = "https://aistudio.google.com/app/apikey"
 
     data class BaselineOption(
-        val code: String,
         val label: String,
         val description: String,
         val progressionStyle: String,
         val defaultGoalMode: String,
-        val accent: Color,
     )
 
     val baselineOptions = listOf(
-        BaselineOption("01", "Rebuilding", "New or returning to training", "LINEAR", "STRENGTH", Color(0xFFB8B2C7)),
-        BaselineOption("02", "Consistent", "Training regularly for months", "DOUBLE_PROGRESSION", "HYPERTROPHY", accentBlue),
-        BaselineOption("03", "Experienced", "Years of structured work", "UNDULATING", "GENERAL_FITNESS", accentGold),
+        BaselineOption("Conservative", "Smaller progression steps; suitable for new or returning training", "LINEAR", "STRENGTH"),
+        BaselineOption("Balanced", "Steady progression with room to adapt", "DOUBLE_PROGRESSION", "HYPERTROPHY"),
+        BaselineOption("Aggressive", "Faster progression for experienced training", "UNDULATING", "GENERAL_FITNESS"),
     )
 
-    enum class OnboardingPermission { CAMERA, HEALTH_CONNECT, NOTIFICATIONS }
-
-    val permissionOrder = listOf(
-        OnboardingPermission.CAMERA,
-        OnboardingPermission.HEALTH_CONNECT,
-        OnboardingPermission.NOTIFICATIONS,
-    )
-
-    const val PARTICLE_COUNT_DRIFT = 0
-    const val PARTICLE_COUNT_BURST = 0
-    const val TYPEWRITER_DELAY_MS = 40L
-    const val SCREEN1_AUTO_ADVANCE_MS = 3000L
-    const val COMPLETION_REVEAL_DELAY_MS = 3000L
 }

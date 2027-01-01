@@ -7,7 +7,7 @@ class SpacingRoleTest {
     @Test fun `legacy spacing becomes the fallback for every role`() {
         for (role in SpacingRole.entries) {
             assertEquals(.85f, role.initialValue(mapOf("spacing_scale" to .85f)), .001f)
-            assertEquals(1f, role.initialValue(emptyMap<String, Any>()), .001f)
+            assertEquals(.85f, role.initialValue(emptyMap<String, Any>()), .001f)
         }
     }
 

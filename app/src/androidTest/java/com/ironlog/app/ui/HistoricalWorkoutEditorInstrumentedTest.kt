@@ -30,19 +30,23 @@ class HistoricalWorkoutEditorInstrumentedTest {
         var saved: CreateCompletedWorkoutInput? = null
         content(onSave = { input, _ -> saved = input; HistoricalWorkoutSaveResult.Saved(input.uid!!) })
         fillMetadata()
+        compose.onNodeWithText("Search exercises").performScrollTo().performTextReplacement("Synthetic")
+        compose.waitUntil(5000) { compose.onAllNodesWithText("Synthetic bench").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Synthetic bench").performScrollTo().performClick()
         compose.onNodeWithText("Load (kg)").performScrollTo().performTextReplacement("40")
         compose.onNodeWithText("Reps").performTextReplacement("8")
         compose.onNodeWithText("Add set").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("Note").performScrollTo().performClick()
-        compose.onNodeWithText("Set note...").performTextReplacement("Synthetic note")
+        compose.onNodeWithContentDescription("Actions for set 1").performScrollTo().performClick()
+        compose.onNodeWithText("Add note").performClick()
+        compose.onNodeWithText("Note for set 1").performTextReplacement("Synthetic note")
         compose.onNodeWithText("SAVE TO HISTORY").performScrollTo().performClick()
+        compose.waitUntil(3000) { saved != null }
         compose.runOnIdle {
             assertEquals("Synthetic note", saved!!.exerciseData.single().sets.single().notes)
             assertEquals(40.0, saved!!.exerciseData.single().sets.single().weight!!, 0.0)
             assertEquals(Instant.parse("2026-08-31T04:00:00Z").toEpochMilli(), saved!!.startedAt)
         }
-        compose.onAllNodesWithText("FINISH WORKOUT").assertCountEquals(0)
+        compose.onAllNodesWithText("Finish workout").assertCountEquals(0)
     }
 
     @Test fun failedSaveRetainsDraftAndRetryKeepsTheSameUid() {
@@ -73,6 +77,8 @@ class HistoricalWorkoutEditorInstrumentedTest {
         content(choices = listOf(HistoricalExerciseChoice("bodyweight", "Synthetic bodyweight exercise", "bodyweight_reps")),
             onSave = { input, _ -> saved = input; HistoricalWorkoutSaveResult.Saved(input.uid!!) })
         fillMetadata()
+        compose.onNodeWithText("Search exercises").performScrollTo().performTextReplacement("Synthetic")
+        compose.waitUntil(5000) { compose.onAllNodesWithText("Synthetic bodyweight exercise").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("Synthetic bodyweight exercise").performScrollTo().performClick()
         compose.onAllNodesWithText("Load (kg)").assertCountEquals(0)
         compose.onNodeWithText("Reps").performScrollTo().performTextReplacement("12")

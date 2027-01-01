@@ -1,0 +1,6 @@
+BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International
+License: https://creativecommons.org/licenses/by/4.0/
+Source: https://dbarchive.biosciencedbc.jp/data/bodyparts3d/20130619/
+Changes: named source meshes projected to isolated muscle detail masks and even-odd contours. All surrounding anatomy removed. Not a complete body overview; not manually anatomically vetted.
+
+2026-10-26 addition: neutral skin context projected from same-release FMA7163 / FJ2810 using the identical named-detail orthographic transform. Skin is illustrative context only, never muscle or recovery evidence. Named detail now shows bilateral source structures. Reproduce with tools/derive_named_anatomy_context.py.

@@ -29,7 +29,7 @@ class HomeCardPresentationTest {
             "${policy.label} · ${policy.source.label}",
             presentation.provenance,
         )
-        assertEquals("⟳ Plateau", presentation.statusLabel)
+        assertEquals("Plateau", presentation.statusLabel)
     }
 
     @Test

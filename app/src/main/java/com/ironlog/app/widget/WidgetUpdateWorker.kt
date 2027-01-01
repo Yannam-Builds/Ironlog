@@ -14,7 +14,16 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.ironlog.app.data.objectbox.AppSettingEntity_
 import com.ironlog.app.data.objectbox.ObjectBox
-import kotlinx.coroutines.Dispatchers
+import com.ironlog.app.data.objectbox.BodyMeasurementEntity
+import com.ironlog.app.data.objectbox.BodyMeasurementEntity_
+import com.ironlog.app.data.repository.CardioRepository
+import com.ironlog.app.data.repository.CARDIO_DISTANCE_UNIT_KEY
+import com.ironlog.app.data.repository.resolveCardioDistanceUnit
+import com.ironlog.app.domain.cardio.TrainingTimelinePolicy
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
@@ -28,50 +37,63 @@ class WidgetUpdateWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(context, params) {
 
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    override suspend fun doWork(): Result = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         runCatching {
+            val manager = GlanceAppWidgetManager(applicationContext)
+            val widgets = listOf(BadgeWidget(), DashboardWidget(), WarRoomWidget(), BodyWeightWidget(), TrainingSummaryWidget())
+                .map { widget -> widget to manager.getGlanceIds(widget.javaClass) }
+                .filter { (_, ids) -> ids.isNotEmpty() }
+            if (widgets.isEmpty()) return@runCatching
+
             val box = ObjectBox.store
-
             val history = com.ironlog.app.data.repository.HistoryRepository(box).completedSnapshotBlocking()
-
-            // Load weekly goal from settings
             val settingBox = box.boxFor(com.ironlog.app.data.objectbox.AppSettingEntity::class.java)
-            val weeklyGoal = settingBox.query(AppSettingEntity_.key.equal("ironlog_settings"))
-                .build().use { query ->
-                    query.findFirst()?.value?.let { raw ->
-                        runCatching { org.json.JSONObject(raw).optInt("weeklyGoalDays", 4) }.getOrNull()
-                    }
-                }?.coerceIn(1, 7) ?: 4
+            fun setting(key: String): String? = settingBox.query(AppSettingEntity_.key.equal(key))
+                .build().use { it.findFirst()?.value }
+            val rawSettings = setting("ironlog_settings")
+            val settings = runCatching { org.json.JSONObject(rawSettings.orEmpty()) }.getOrNull()
+            val weeklyGoal = settings?.optInt("weeklyGoalDays", 4)?.coerceIn(1, 7) ?: 4
+            val base = WidgetDataRepository(box).buildWidgetState(history, weeklyGoal)
+            val now = Instant.ofEpochMilli(base.lastUpdatedEpochMs)
 
-            // Build shared WidgetState
-            val repo = WidgetDataRepository(applicationContext, box)
-            val state = repo.buildWidgetState(history, weeklyGoal)
-
-            // Write state to all BadgeWidget instances
-            val badgeIds = GlanceAppWidgetManager(applicationContext)
-                .getGlanceIds(BadgeWidget::class.java)
-            badgeIds.forEach { id ->
-                updateAppWidgetState(applicationContext, WidgetStateDefinition, id) { state }
+            val weights = if (widgets.any { it.first is BodyWeightWidget }) box.callInReadTx {
+                val weightBox = box.boxFor(BodyMeasurementEntity::class.java)
+                val valid = BodyMeasurementEntity_.bodyweight.greater(0.0)
+                    .and(BodyMeasurementEntity_.bodyweight.lessOrEqual(1000.0))
+                    .and(BodyMeasurementEntity_.measuredAt.lessOrEqual(now.toEpochMilli()))
+                val latest = weightBox.query(valid).orderDesc(BodyMeasurementEntity_.measuredAt).build().use { it.findFirst() }
+                val cutoff = now.minusSeconds(30L * 24 * 60 * 60).toEpochMilli()
+                val recent = weightBox.query(valid.and(BodyMeasurementEntity_.measuredAt.greaterOrEqual(cutoff)))
+                    .orderDesc(BodyMeasurementEntity_.measuredAt).build().use { it.find(0, 60) }
+                latest?.toWidgetWeightPoint() to recent.asReversed().mapNotNull { it.toWidgetWeightPoint() }
+            } else null
+            val summary = if (widgets.any { it.first is TrainingSummaryWidget }) {
+                val zone = ZoneId.systemDefault()
+                val start = now.atZone(zone).toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                    .atStartOfDay(zone).toInstant()
+                val cardio = CardioRepository(box).completed(sinceEpochMs = start.toEpochMilli())
+                val totals = TrainingTimelinePolicy.weekly(history, cardio, now, zone)
+                WidgetActivitySummary(
+                    totals.strengthCount, totals.strengthVolumeKg, totals.run.distanceMeters, totals.bike.distanceMeters,
+                    totals.run.count + totals.bike.count + totals.otherCardio.count, totals.combinedActiveMinutes,
+                )
+            } else null
+            val state = base.copy(
+                latestWeight = weights?.first,
+                recentWeights = weights?.second.orEmpty(),
+                weightUnit = settings?.optString("weightUnit", "kg") ?: "kg",
+                distanceUnit = resolveCardioDistanceUnit(setting(CARDIO_DISTANCE_UNIT_KEY), rawSettings).name,
+                activitySummary = summary,
+            )
+            for ((widget, ids) in widgets) {
+                val snapshot = when (widget) {
+                    is BodyWeightWidget -> state.copy(activitySummary = null)
+                    is TrainingSummaryWidget -> state.copy(latestWeight = null, recentWeights = emptyList())
+                    else -> base
+                }
+                ids.forEach { id -> updateAppWidgetState(applicationContext, WidgetStateDefinition, id) { snapshot } }
+                widget.updateAll(applicationContext)
             }
-
-            // Write state to all DashboardWidget instances
-            val dashIds = GlanceAppWidgetManager(applicationContext)
-                .getGlanceIds(DashboardWidget::class.java)
-            dashIds.forEach { id ->
-                updateAppWidgetState(applicationContext, WidgetStateDefinition, id) { state }
-            }
-
-            // Write state to all WarRoomWidget instances
-            val warIds = GlanceAppWidgetManager(applicationContext)
-                .getGlanceIds(WarRoomWidget::class.java)
-            warIds.forEach { id ->
-                updateAppWidgetState(applicationContext, WidgetStateDefinition, id) { state }
-            }
-
-            // Trigger UI recomposition for all widget instances
-            BadgeWidget().updateAll(applicationContext)
-            DashboardWidget().updateAll(applicationContext)
-            WarRoomWidget().updateAll(applicationContext)
         }.fold(
             onSuccess = { Result.success() },
             onFailure = { Result.retry() },
@@ -117,3 +139,7 @@ class WidgetUpdateWorker(
         }
     }
 }
+
+
+private fun BodyMeasurementEntity.toWidgetWeightPoint(): WidgetWeightPoint? =
+    bodyweight?.takeIf { it.isFinite() && it > 0.0 }?.let { WidgetWeightPoint(measuredAt, it) }

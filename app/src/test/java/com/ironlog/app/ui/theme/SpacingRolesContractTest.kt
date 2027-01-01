@@ -17,7 +17,7 @@ class SpacingRolesContractTest {
         val settings = File("src/main/java/com/ironlog/app/ui/screens/settings/SettingsScreen.kt").readText()
         assertTrue("Canonical cloud mode is saved by Settings", settings.contains("intelligenceMode = \"cloud_ai\""))
         assertTrue("Stats must honor the canonical intelligence mode", screen.contains("cloudSettings.intelligenceMode == \"cloud_ai\""))
-        assertTrue("Summary work must be disposed when cloud is disabled", screen.contains("CloudStatsSummaryHost("))
+        assertTrue("Summary work must be disposed when cloud is disabled", screen.contains("rememberCloudStatsSummary("))
         assertTrue("Key-only saves must invalidate the summary", screen.contains("CloudAiKeyStore.revision.collectAsStateWithLifecycle()"))
     }
 }

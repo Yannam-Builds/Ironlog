@@ -40,7 +40,7 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
     private val planExercisesBox get() = store.boxFor(PlanExerciseEntity::class.java)
     private val exercisesBox get() = store.boxFor(ExerciseEntity::class.java)
 
-    suspend fun createPlan(input: PlanInput): PlanEntity = withContext(Dispatchers.IO) {
+    suspend fun createPlan(input: PlanInput): PlanEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(input.name, "name")
         requireNonEmpty(input.goal, "goal")
         val now = System.currentTimeMillis()
@@ -58,7 +58,7 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
         created
     }
 
-    suspend fun updatePlan(planId: String, input: PlanInput): PlanEntity = withContext(Dispatchers.IO) {
+    suspend fun updatePlan(planId: String, input: PlanInput): PlanEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(planId, "planId")
         val plan = findPlanByUidOrThrow(planId)
         if (!input.name.isNullOrEmpty()) plan.name = input.name.trim()
@@ -71,7 +71,7 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
     }
 
     /** Clears plan-owned notes without modifying reusable exercise-library notes. */
-    suspend fun clearPlanNotes(planId: String) = withContext(Dispatchers.IO) {
+    suspend fun clearPlanNotes(planId: String) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(planId, "planId")
         store.runInTx {
             val plan = findPlanByUidOrThrow(planId)
@@ -94,7 +94,7 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
         }
     }
 
-    suspend fun deletePlan(planId: String) = withContext(Dispatchers.IO) {
+    suspend fun deletePlan(planId: String) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(planId, "planId")
         val plan = findPlanByUidOrThrow(planId)
         val days = getPlanDaysSnapshot(planId)
@@ -112,7 +112,7 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
     fun getPlansFlow(): Flow<List<PlanEntity>> =
         observeQuery { plansBox.query().orderDesc(PlanEntity_.updatedAt).build() }
 
-    suspend fun ensureActivePlanIfNeeded(): PlanEntity? = withContext(Dispatchers.IO) {
+    suspend fun ensureActivePlanIfNeeded(): PlanEntity? = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         val plans = plansBox.query().orderDesc(PlanEntity_.updatedAt).build().use { it.find() }
         if (plans.isEmpty()) return@withContext null
 
@@ -152,7 +152,7 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
         }
     }
 
-    suspend fun getPlanById(planId: String): PlanSnapshot = withContext(Dispatchers.IO) {
+    suspend fun getPlanById(planId: String): PlanSnapshot = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(planId, "planId")
         val plan = findPlanByUidOrThrow(planId)
         val days = getPlanDaysSnapshot(planId)
@@ -165,7 +165,7 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
         PlanSnapshot(plan, days, exercises)
     }
 
-    suspend fun createPlanDay(planId: String, input: PlanDayInput): PlanDayEntity = withContext(Dispatchers.IO) {
+    suspend fun createPlanDay(planId: String, input: PlanDayInput): PlanDayEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(planId, "planId")
         requireNonEmpty(input.name, "name")
         val plan = findPlanByUidOrThrow(planId)
@@ -184,7 +184,7 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
         created
     }
 
-    suspend fun updatePlanDay(dayId: String, input: PlanDayInput): PlanDayEntity = withContext(Dispatchers.IO) {
+    suspend fun updatePlanDay(dayId: String, input: PlanDayInput): PlanDayEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(dayId, "dayId")
         val day = findDayByUidOrThrow(dayId)
         if (!input.name.isNullOrEmpty()) day.name = input.name.trim()
@@ -195,7 +195,7 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
         day
     }
 
-    suspend fun deletePlanDay(dayId: String) = withContext(Dispatchers.IO) {
+    suspend fun deletePlanDay(dayId: String) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(dayId, "dayId")
         val day = findDayByUidOrThrow(dayId)
         val exercises = getPlanExercisesSnapshot(dayId)
@@ -204,7 +204,7 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
         Unit
     }
 
-    suspend fun addExerciseToPlanDay(dayId: String, input: PlanExerciseInput): PlanExerciseEntity = withContext(Dispatchers.IO) {
+    suspend fun addExerciseToPlanDay(dayId: String, input: PlanExerciseInput): PlanExerciseEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(dayId, "dayId")
         requireNonEmpty(input.exerciseId, "exerciseId")
         requireNumberMin(input.sets ?: 1, 1.0, "sets")
@@ -233,7 +233,7 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
         created
     }
 
-    suspend fun updatePlanExercise(planExerciseId: String, input: PlanExerciseInput): PlanExerciseEntity = withContext(Dispatchers.IO) {
+    suspend fun updatePlanExercise(planExerciseId: String, input: PlanExerciseInput): PlanExerciseEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(planExerciseId, "planExerciseId")
         val row = findPlanExerciseByUidOrThrow(planExerciseId)
         if (!input.exerciseId.isNullOrEmpty()) {
@@ -253,13 +253,13 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
         row
     }
 
-    suspend fun removePlanExercise(planExerciseId: String) = withContext(Dispatchers.IO) {
+    suspend fun removePlanExercise(planExerciseId: String) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(planExerciseId, "planExerciseId")
         planExercisesBox.remove(findPlanExerciseByUidOrThrow(planExerciseId))
         Unit
     }
 
-    suspend fun syncPlanDayFromWorkout(dayId: String, exerciseData: List<WorkoutPerformedExercise>) = withContext(Dispatchers.IO) {
+    suspend fun syncPlanDayFromWorkout(dayId: String, exerciseData: List<WorkoutPerformedExercise>) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(dayId, "dayId")
         val day = findDayByUidOrThrow(dayId)
         val now = System.currentTimeMillis()
@@ -273,6 +273,10 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
             val exercise = findExerciseByUidOrNull(exerciseId) ?: continue
             val workSets = ex.sets.orEmpty().filter { it.isWarmup != true && it.type != "warmup" }
             val setCount = workSets.size.takeIf { it > 0 } ?: 1
+            // Keep the prescribed range separate from the repetitions actually performed.
+            val prescribedTarget = com.ironlog.app.domain.training.RepTarget.forTracking(
+                ex.prescribedReps?.toString(), exercise.trackingType ?: "weight_reps",
+            )
             val avgReps = if (workSets.isNotEmpty()) {
                 (workSets.sumOf { it.reps ?: 0.0 } / workSets.size).roundToInt()
             } else {
@@ -291,7 +295,7 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
                 exerciseUid = exercise.uid
                 orderIndex = order
                 sets = setCount
-                reps = (avgReps.takeIf { it != 0 } ?: 8).toString()
+                reps = prescribedTarget?.toString() ?: (avgReps.takeIf { it != 0 } ?: 8).toString()
                 restSeconds = avgRestSeconds
                 supersetGroup = ""
                 isWarmup = false
@@ -304,7 +308,7 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
         if (creates.isNotEmpty()) planExercisesBox.put(creates)
     }
 
-    suspend fun reorderPlanExercises(dayId: String, orderedIds: List<String>) = withContext(Dispatchers.IO) {
+    suspend fun reorderPlanExercises(dayId: String, orderedIds: List<String>) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(dayId, "dayId")
         val rowMap = getPlanExercisesSnapshot(dayId).associateBy { it.uid }
         val now = System.currentTimeMillis()
@@ -320,7 +324,7 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
 
     suspend fun importFullPlan(planObject: FullPlanObject): PlanEntity {
         val result = importPlansAtomically(listOf(planObject))
-        return withContext(Dispatchers.IO) { findPlanByUidOrThrow(result.importedPlanIds.single()) }
+        return withContext(com.ironlog.app.data.objectbox.DatabaseIo) { findPlanByUidOrThrow(result.importedPlanIds.single()) }
     }
 
     /**
@@ -330,12 +334,19 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
     suspend fun importPlansAtomically(
         plans: List<FullPlanObject>,
         initiallySkipped: Int = 0,
-    ): PlanImportResult = withContext(Dispatchers.IO) {
-        validateImportBatch(plans)
-        store.callInTx { writeImportedPlans(plans, initiallySkipped) }
+    ): PlanImportResult = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
+        importPlansBlocking(plans, initiallySkipped)
     }
 
-    suspend fun reorderPlans(orderedIds: List<String>) = withContext(Dispatchers.IO) {
+    /** Synchronous composition on the caller's transaction thread; never changes dispatchers.
+     * Nested callInTx shares an existing write transaction, including its rollback boundary.
+     */
+    internal fun importPlansBlocking(plans: List<FullPlanObject>, initiallySkipped: Int = 0): PlanImportResult {
+        validateImportBatch(plans)
+        return store.callInTx { writeImportedPlans(plans, initiallySkipped) }
+    }
+
+    suspend fun reorderPlans(orderedIds: List<String>) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         val rowMap = plansBox.all.associateBy { it.uid }
         val now = System.currentTimeMillis()
         val toUpdate = mutableListOf<com.ironlog.app.data.objectbox.PlanEntity>()
@@ -348,7 +359,7 @@ class PlanRepository(private val boxStore: BoxStore? = null) {
         if (toUpdate.isNotEmpty()) plansBox.put(toUpdate)
     }
 
-    suspend fun replaceAllPlans(nextPlans: List<FullPlanObject> = emptyList()): Unit = withContext(Dispatchers.IO) {
+    suspend fun replaceAllPlans(nextPlans: List<FullPlanObject> = emptyList()): Unit = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         validateImportBatch(nextPlans)
         store.runInTx {
             val exerciseRows = planExercisesBox.all

@@ -1,5 +1,6 @@
 ﻿package com.ironlog.app.ui.screens.settings
 
+import androidx.compose.runtime.mutableIntStateOf
 import com.ironlog.app.ui.theme.appGapDp
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
@@ -37,6 +38,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.ui.text.style.TextAlign
 import com.ironlog.app.ui.theme.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -70,10 +72,10 @@ fun HealthConnectScreen(
     val c = useTheme()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val repo = remember { HealthConnectRepository(context) }
+    val repo = remember { HealthConnectRepository(context.applicationContext) }
 
     var isAvailable by remember { mutableStateOf(repo.isAvailable()) }
-    var grantedCount by remember { mutableStateOf(0) }
+    var grantedCount by remember { mutableIntStateOf(0) }
     var hasAllPermissions by remember { mutableStateOf(false) }
     var snapshot by remember { mutableStateOf(BiometricSnapshot()) }
     var statusText by remember { mutableStateOf("Checking Health Connect...") }
@@ -91,7 +93,16 @@ fun HealthConnectScreen(
                 loading = false
                 return@launch
             }
-            val granted = withContext(Dispatchers.IO) { repo.grantedPermissions() }
+            val granted = try {
+                withContext(Dispatchers.IO) { repo.grantedPermissions() }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                snapshot = BiometricSnapshot()
+                statusText = "Could not read permissions. Tap Refresh Signals to retry."
+                loading = false
+                return@launch
+            }
             grantedCount = granted.intersect(repo.requiredPermissions).size
             hasAllPermissions = granted.containsAll(repo.requiredPermissions)
             val canReadContext = canReadAnyHealthContext(granted, repo.readPermissions)
@@ -123,9 +134,9 @@ fun HealthConnectScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(c.bg)
-            .statusBarsPadding(),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 120.dp),
-        verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(16.dp),
+            .settingsToolInsets(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
+        verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(settingsPageSectionGap),
     ) {
         item {
             Row(
@@ -179,7 +190,7 @@ fun HealthConnectScreen(
                             Text(
                                 if (hasAllPermissions) "Connected" else if (isAvailable) "Ready to connect" else "Unavailable",
                                 color = c.text,
-                                fontWeight = FontWeight.ExtraBold,
+                                fontWeight = FontWeight.SemiBold,
                                 fontSize = IronLogType.section.fontSize.sp,
                             )
                             Text(statusText, color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
@@ -205,7 +216,7 @@ fun HealthConnectScreen(
                         enabled = !loading,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Refresh Signals")
+                        Text("Refresh Signals", textAlign = TextAlign.Center)
                     }
                 }
             }
@@ -213,8 +224,7 @@ fun HealthConnectScreen(
 
         item {
             Text(
-                "These values are shown for context only and do not change your readiness score. " +
-                    "IronLog does not write workouts or body weight to Health Connect in this build.",
+                "These values do not change your readiness score.",
                 color = c.subtext,
                 fontSize = IronLogType.meta.fontSize.sp,
                 modifier = Modifier.appPadding(horizontal = 4.dp),
@@ -223,10 +233,10 @@ fun HealthConnectScreen(
 
         item {
             Text(
-                "LATEST SIGNALS",
+                "Latest signals",
                 color = c.muted,
                 fontSize = IronLogType.eyebrow.fontSize.sp,
-                letterSpacing = 3.sp,
+                letterSpacing = 0.sp,
                 modifier = Modifier.appPadding(horizontal = 4.dp),
             )
         }
@@ -236,7 +246,7 @@ fun HealthConnectScreen(
                 SignalRow(
                     label = "Sleep",
                     value = snapshot.sleepHours?.let { String.format(java.util.Locale.US, "%.1fh", it) } ?: "--",
-                    helper = "Most recent session in the last 36 hours",
+                    helper = "Staged sleep; missing stages show --",
                     icon = Icons.Outlined.Hotel,
                 )
                 SignalRow(
@@ -302,7 +312,7 @@ private fun SignalRow(
             Text(label, color = c.text, fontWeight = FontWeight.Bold, fontSize = IronLogType.body.fontSize.sp)
             Text(helper, color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
         }
-        Text(value, color = c.text, fontWeight = FontWeight.ExtraBold, fontSize = IronLogType.section.fontSize.sp)
+        Text(value, color = c.text, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.section.fontSize.sp)
     }
 }
 

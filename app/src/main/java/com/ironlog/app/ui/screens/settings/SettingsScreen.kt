@@ -1,6 +1,10 @@
-﻿package com.ironlog.app.ui.screens.settings
+package com.ironlog.app.ui.screens.settings
 
-import com.ironlog.app.ui.theme.IronLogThemes
+import androidx.core.net.toUri
+import com.ironlog.app.data.export.readUtf8Document
+import com.ironlog.app.data.export.WorkoutCsvCodec
+
+import com.ironlog.app.ui.theme.ThemeSelection
 import com.ironlog.app.ui.theme.appGapDp
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
@@ -54,6 +58,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -188,31 +193,6 @@ private val PROVIDER_PRESETS = listOf(
     ),
 )
 
-// FIXED: 30 — Theme preview tokens: static bg + accent per theme for visual preview cards
-private data class ThemeToken(val id: String, val name: String, val bg: Color, val accent: Color)
-private fun themePreview(id: String, label: String): ThemeToken {
-    val theme = IronLogThemes.byName(id)
-    return ThemeToken(id, label, theme.bg, theme.accent)
-}
-
-private val THEME_TOKENS = listOf(
-    themePreview("shift_green", "Shift Green"),
-    themePreview("onyx_green", "Onyx Green"),
-    themePreview("midnight_blue", "Midnight Blue"),
-    ThemeToken("obsidian_silver",  "Obsidian Silver",  Color(0xFF131313), Color(0xFFFDFDFC)),
-    ThemeToken("deep_forest",      "Deep Forest",      Color(0xFF121412), Color(0xFFB0CFAD)),
-    ThemeToken("titanium_blue",    "Titanium Blue",    Color(0xFF11131C), Color(0xFFB8C3FF)),
-    ThemeToken("monet",            "Monet (Fallback)", Color(0xFF1A1A1A), Color(0xFFB8C3FF)),
-    ThemeToken("royal_amethyst",   "Royal Amethyst",   Color(0xFF0B1326), Color(0xFFD2BBFF)),
-    ThemeToken("midnight_teal",    "Midnight Teal",    Color(0xFF0B1326), Color(0xFF6BD8CB)),
-    ThemeToken("crimson_steel",    "Crimson Steel",    Color(0xFF141313), Color(0xFFFFB4AB)),
-    ThemeToken("burnt_terracotta", "Burnt Terracotta", Color(0xFF161311), Color(0xFFFFB77D)),
-    ThemeToken("electric_lemon",   "Electric Lemon",   Color(0xFF17130A), Color(0xFFFFD165)),
-    ThemeToken("dark",             "Dark",             Color(0xFF121212), Color(0xFFFF4500)),
-    ThemeToken("amoled",           "AMOLED",           Color(0xFF000000), Color(0xFFFF4500)),
-    ThemeToken("light",            "Light",            Color(0xFFF2F2F7), Color(0xFFD42010)),
-)
-
 @Composable
 fun SettingsScreen(
     vm: AppDataViewModel = viewModel(),
@@ -228,12 +208,18 @@ fun SettingsScreen(
 ) {
     val c = useTheme()
     val context = LocalContext.current
+    var showHealthConnect by rememberSaveable { mutableStateOf(false) }
     val application = remember(context) { context.applicationContext as IronLogApplication }
     val acceptedMutationCount by application.acceptedMutationCount.collectAsStateWithLifecycle()
     val historyMutationPending = acceptedMutationCount > 0
     val state by vm.state.collectAsStateWithLifecycle()
     val settings = state.settings
     val settingsRepo = remember { SettingsRepository() }
+    val oneRmFormulaFlow = remember(settingsRepo) { settingsRepo.observeOneRmFormula() }
+    val oneRmFormula by oneRmFormulaFlow.collectAsStateWithLifecycle(initialValue = com.ironlog.app.domain.training.OneRmFormula.EPLEY)
+    var oneRmFormulaSaving by remember { mutableStateOf(false) }
+    var oneRmFormulaError by remember { mutableStateOf<String?>(null) }
+
     val workoutRepo = remember { WorkoutRepository() }
     val importExportRepo = remember { ImportExportRepository() }
     val scope = rememberCoroutineScope()
@@ -250,8 +236,14 @@ fun SettingsScreen(
     val settingsDestination = runCatching {
         SettingsDestination.valueOf(settingsDestinationName)
     }.getOrDefault(SettingsDestination.CONSOLE)
+    // Destinations share the layout, not its scroll offset: opening Notifications
+    // from the bottom of the console must still show its heading and first controls.
+    val destinationListState = androidx.compose.runtime.key(settingsDestination) {
+        androidx.compose.foundation.lazy.rememberLazyListState()
+    }
 
-    BackHandler(enabled = settingsDestination != SettingsDestination.CONSOLE) {
+    // Gated on the visible tab page so an off-screen Settings sub-page cannot consume Back (CLAUDE-PHONE-002).
+    BackHandler(enabled = settingsDestination != SettingsDestination.CONSOLE && com.ironlog.app.navigation.LocalTabPageIsCurrent.current) {
         settingsDestinationName = SettingsDestination.CONSOLE.name
     }
 
@@ -269,6 +261,9 @@ fun SettingsScreen(
     var showHeavyRestDialog by remember { mutableStateOf(false) }
     var showBarWeightDialog by remember { mutableStateOf(false) }
     var csvImportText by remember { mutableStateOf("") }
+    var csvSourceWeightUnit by remember { mutableStateOf("kg") }
+    var csvReading by remember { mutableStateOf(false) }
+    val csvPreviewRequests = remember { ImportPreviewRequests() }
     var csvImportPreview by remember { mutableStateOf<CsvPreview?>(null) }
     var showCsvImportConfirm by remember { mutableStateOf(false) }
     var csvImportStatus by remember { mutableStateOf("") }
@@ -566,12 +561,12 @@ fun SettingsScreen(
                 // The key store and ObjectBox cannot share a native transaction. Once Save
                 // is accepted, complete this short two-store operation even if the route leaves.
                 withContext(NonCancellable) {
-                    var previousRequestedKey = ""
+                    var previousCredential: com.ironlog.app.domain.intelligence.CloudAiCredential? = null
                     var secureKeyWritten = false
                     try {
                         withContext(Dispatchers.IO) {
-                            previousRequestedKey = CloudAiKeyStore.load(context.applicationContext, requestedPreset)
-                            CloudAiKeyStore.save(context.applicationContext, requestedPreset, requestedApiKey)
+                            previousCredential = CloudAiKeyStore.savedCredential(context.applicationContext, requestedPreset)
+                            CloudAiKeyStore.save(context.applicationContext, requestedPreset, requestedBaseUrl, requestedApiKey)
                             secureKeyWritten = true
                         }
                         vm.mutateSettings {
@@ -588,11 +583,7 @@ fun SettingsScreen(
                         if (secureKeyWritten) {
                             withContext(Dispatchers.IO) {
                                 runCatching {
-                                    if (previousRequestedKey.isBlank()) {
-                                        CloudAiKeyStore.clear(context.applicationContext, requestedPreset)
-                                    } else {
-                                        CloudAiKeyStore.save(context.applicationContext, requestedPreset, previousRequestedKey)
-                                    }
+                                    CloudAiKeyStore.storeCredential(context.applicationContext, requestedPreset, previousCredential)
                                 }.onFailure { rollbackError ->
                                     Timber.w(rollbackError, "Could not restore the prior Cloud AI key after a failed settings save")
                                 }
@@ -615,7 +606,7 @@ fun SettingsScreen(
                 cloudModelName = authoritative.cloudAiModelName
                 cloudDisplayName = authoritative.cloudAiDisplayName
                 cloudApiKey = withContext(Dispatchers.IO) {
-                    CloudAiKeyStore.load(context.applicationContext, authoritativePreset)
+                    CloudAiKeyStore.load(context.applicationContext, authoritativePreset, authoritative.cloudAiBaseUrl)
                 }
                 cloudFormDirty = false
                 cloudApiKeyDirty = false
@@ -687,20 +678,31 @@ fun SettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val csvPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null || historyMutationPending) return@rememberLauncherForActivityResult
-        scope.launch(Dispatchers.IO) {
-            val text = runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
-            }.getOrElse { e ->
-                withContext(Dispatchers.Main) { csvImportStatus = "Could not read CSV: ${e.message}" }
-                return@launch
-            }
-            val preview = buildImportPreview(text, "strong_csv")
-            withContext(Dispatchers.Main) {
-                csvImportText = text
-                csvImportPreview = preview
-                csvImportStatus = if (preview.error != null) "CSV preview failed: ${preview.error}" else ""
-                if (preview.error == null && preview.validRows > 0) showCsvImportConfirm = true
+        if (uri == null || historyMutationPending || csvReading) return@rememberLauncherForActivityResult
+        val request = csvPreviewRequests.begin("strong_csv", csvSourceWeightUnit)
+        csvReading = true
+        csvImportText = ""
+        csvImportPreview = null
+        showCsvImportConfirm = false
+        csvImportStatus = "Reading CSV…"
+        scope.launch {
+            try {
+                val (text, preview) = withContext(Dispatchers.IO) {
+                    val text = requireNotNull(context.contentResolver.openInputStream(uri)).use { readUtf8Document(it, WorkoutCsvCodec.MAX_BYTES, "CSV") }
+                    text to buildImportPreview(text, request.source, request.weightUnit)
+                }
+                if (csvPreviewRequests.isCurrent(request, "strong_csv", csvSourceWeightUnit) && !historyMutationPending) {
+                    csvImportText = text
+                    csvImportPreview = preview
+                    csvImportStatus = if (preview.error != null) "CSV preview failed: ${preview.error}" else ""
+                    if (preview.error == null && preview.validRows > 0) showCsvImportConfirm = true
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                if (csvPreviewRequests.isCurrent(request, "strong_csv", csvSourceWeightUnit)) csvImportStatus = "Could not read CSV: ${e.message}"
+            } finally {
+                if (csvPreviewRequests.owns(request)) csvReading = false
             }
         }
     }
@@ -751,6 +753,9 @@ fun SettingsScreen(
         cloudFormDirty,
     ) {
         if (state.initialized && !cloudFormDirty) {
+            if (cloudPreset != settings.cloudAiProviderPreset.ifBlank { "openai" } || cloudBaseUrl != settings.cloudAiBaseUrl) {
+                cloudApiKey = ""
+            }
             cloudPreset = settings.cloudAiProviderPreset.ifBlank { "openai" }
             cloudBaseUrl = settings.cloudAiBaseUrl
             cloudModelName = settings.cloudAiModelName
@@ -759,22 +764,30 @@ fun SettingsScreen(
         }
     }
 
-    LaunchedEffect(state.initialized, cloudPreset, cloudApiKeyDirty) {
+    LaunchedEffect(state.initialized, cloudPreset, cloudBaseUrl, cloudApiKeyDirty) {
         if (!state.initialized || cloudApiKeyDirty) return@LaunchedEffect
         val requestedProvider = cloudPreset
+        val requestedUrl = cloudBaseUrl
         cloudKeyLoading = true
         try {
-            val loadedKey = withContext(Dispatchers.IO) { CloudAiKeyStore.load(context, requestedProvider) }
-            if (cloudPreset == requestedProvider && !cloudApiKeyDirty) cloudApiKey = loadedKey
+            val loadedKey = withContext(Dispatchers.IO) { CloudAiKeyStore.load(context, requestedProvider, requestedUrl) }
+            if (cloudPreset == requestedProvider && cloudBaseUrl == requestedUrl && !cloudApiKeyDirty) cloudApiKey = loadedKey
         } finally {
             if (cloudPreset == requestedProvider) cloudKeyLoading = false
         }
     }
 
+    if (showHealthConnect) {
+        BackHandler { showHealthConnect = false }
+        HealthConnectScreen(onBack = { showHealthConnect = false })
+        return
+    }
+
     LazyColumn(
         Modifier.fillMaxSize().background(c.bg).statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal = 16.dp),
+        state = destinationListState,
         verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(16.dp),
-        contentPadding = PaddingValues(top = 20.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(top = 16.dp, bottom = 104.dp),
     ) {
         if (settingsDestination == SettingsDestination.CONSOLE) {
             item {
@@ -785,7 +798,7 @@ fun SettingsScreen(
                     statuses = mapOf(
                         SettingsDestination.TRAINING to "${settings.weeklyGoalDays.coerceIn(1, 7)} days · ${settings.weightUnit.uppercase()} · ${EFFORT_LABEL[settings.effortTracking] ?: "Effort off"}",
                         SettingsDestination.INTELLIGENCE to intelligenceModeLabel(settings.intelligenceMode),
-                        SettingsDestination.APPEARANCE to (THEME_TOKENS.firstOrNull { it.id == settings.theme }?.name ?: "Dark"),
+                        SettingsDestination.APPEARANCE to (ThemeSelection.fromStored(settings.theme).summary),
                         SettingsDestination.NOTIFICATIONS to notificationConsoleStatus(
                             systemAllowed = notificationsAllowed,
                             enabled = notificationsEnabled,
@@ -808,7 +821,7 @@ fun SettingsScreen(
 
         // ── 1. YOUR PROFILE ────────────────────────────────────────────────
         if (settingsDestination == SettingsDestination.TRAINING) item {
-            SettingsSection("YOUR PROFILE") {
+            SettingsSection("Your profile") {
                 // Display name — saves automatically on Done / focus lost
                 val focusManager = LocalFocusManager.current
                 var nameInput by remember(settings.userName) { mutableStateOf(settings.userName) }
@@ -842,20 +855,53 @@ fun SettingsScreen(
                         StepperBtn("+") { saveWeeklyGoal(min(7, settings.weeklyGoalDays + 1)) }
                     }
                 }
+                SettingsOptionGroup {
+                    Text("Estimated 1RM formula", color = c.muted, fontSize = IronLogType.meta.fontSize.sp,
+                        modifier = Modifier.padding(top = 12.dp, bottom = 8.dp))
+                    Column(Modifier.selectableGroup()) {
+                        com.ironlog.app.domain.training.OneRmFormula.entries.forEach { formula ->
+                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).selectable(
+                                selected = formula == oneRmFormula, enabled = !oneRmFormulaSaving,
+                                role = Role.RadioButton, onClick = {
+                                    oneRmFormulaSaving = true
+                                    scope.launch {
+                                        try {
+                                            settingsRepo.setOneRmFormula(formula)
+                                            oneRmFormulaError = null
+                                        } catch (cancelled: CancellationException) { throw cancelled }
+                                        catch (error: Exception) { oneRmFormulaError = "Could not save formula. Try again." }
+                                        finally { oneRmFormulaSaving = false }
+                                    }
+                                }),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = appSpacedBy(8.dp),
+                        ) {
+                                RadioButton(selected = formula == oneRmFormula, onClick = null, enabled = !oneRmFormulaSaving)
+                                Text(formula.label, color = c.text)
+                            }
+                        }
+                    }
+                    Text("Exercise Progress estimates only. Achieved rep records and PR history stay unchanged.",
+                        color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                    oneRmFormulaError?.let { Text(it, color = c.danger, fontSize = IronLogType.meta.fontSize.sp) }
+                }
                 // Training focus
-                Text("Training focus", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, modifier = Modifier.padding(top = 12.dp, bottom = 8.dp))
-                GoalChipRow(GOAL_MODES, settings.goalMode, hapticsEnabled = settings.hapticFeedback) { goal -> vm.mutateSettingsAsync { it.copy(goalMode = goal) } }
+                SettingsOptionGroup {
+                    Text("Training focus", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                    GoalChipRow(GOAL_MODES, settings.goalMode, hapticsEnabled = settings.hapticFeedback) { goal -> vm.mutateSettingsAsync { it.copy(goalMode = goal) } }
+                }
                 // Progression style
-                Text("Progression style", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, modifier = Modifier.padding(top = 12.dp, bottom = 8.dp))
-                GoalChipRow(PROGRESSION_STYLES, settings.progressionStyle, hapticsEnabled = settings.hapticFeedback) { style -> vm.mutateSettingsAsync { it.copy(progressionStyle = style) } }
-                // Athlete Profile nav row
-                SectionNavRow("Athlete Profile", onPress = onOpenTrainingIntelligence, borderBottom = false)
+                SettingsOptionGroup {
+                    Text("Progression style", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                    GoalChipRow(PROGRESSION_STYLES, settings.progressionStyle, hapticsEnabled = settings.hapticFeedback) { style -> vm.mutateSettingsAsync { it.copy(progressionStyle = style) } }
+                }
+                SectionNavRow("Training coach", onPress = onOpenTrainingIntelligence, borderBottom = false)
             }
         }
 
         // ── 1b. INTELLIGENCE ENGINE ────────────────────────────────────────
         if (settingsDestination == SettingsDestination.INTELLIGENCE) item {
-            SettingsSection("INTELLIGENCE ENGINE") {
+            SettingsSection("Intelligence engine") {
                 Text(
                     "Choose what powers the intelligence card on your Home screen.",
                     color = c.subtext,
@@ -912,7 +958,7 @@ fun SettingsScreen(
                     ) {
                         Text("✦", fontSize = 22.sp)
                         Text(
-                            "APEX ENGINE",
+                            "Apex engine",
                             color = when { apexSelected -> c.accent; !apexEnabled -> c.muted; else -> c.text },
                             fontSize = IronLogType.body.fontSize.sp, fontWeight = FontWeight.Bold,
                         )
@@ -1044,8 +1090,9 @@ fun SettingsScreen(
                                             },
                                         )
                                         .appPadding(horizontal = 12.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    Text(preset.displayName, color = if (sel) c.accent else c.muted, fontSize = IronLogType.micro.fontSize.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                                    Text(preset.displayName, textAlign = TextAlign.Center, color = if (sel) c.accent else c.muted, fontSize = IronLogType.micro.fontSize.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
                                 }
                             }
                         }
@@ -1056,6 +1103,8 @@ fun SettingsScreen(
                             onValueChange = {
                                 cloudFormDirty = true
                                 cloudSaveError = null
+                                cloudApiKey = ""
+                                cloudApiKeyDirty = false
                                 cloudBaseUrl = it
                             },
                             label = { Text("Base URL") },
@@ -1077,7 +1126,7 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .clickable {
-                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(activePreset.keyUrl)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, activePreset.keyUrl.toUri()).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
                                     }
                                     .padding(vertical = 2.dp),
                             )
@@ -1093,6 +1142,9 @@ fun SettingsScreen(
                             },
                             label = { Text("API Key") },
                             placeholder = { Text("sk-…") },
+                            supportingText = {
+                                Text("Review the server address, then enter your key and tap Save to approve it for this server.")
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             visualTransformation = if (cloudApiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -1129,9 +1181,11 @@ fun SettingsScreen(
                                             cloudShowModelSheet = true
                                         }
                                         .appPadding(horizontal = 14.dp, vertical = 8.dp),
+                                    contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
                                         "Browse ${activePresetForModels!!.knownModels.size} Models",
+                                        textAlign = TextAlign.Center,
                                         color = c.muted,
                                         fontSize = IronLogType.meta.fontSize.sp,
                                     )
@@ -1163,9 +1217,11 @@ fun SettingsScreen(
                                         }
                                     }
                                     .appPadding(horizontal = 14.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     if (cloudModelsLoading) "Loading…" else "Load Models",
+                                    textAlign = TextAlign.Center,
                                     color = c.text,
                                     fontSize = IronLogType.meta.fontSize.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -1252,8 +1308,9 @@ fun SettingsScreen(
                                         }
                                     }
                                     .appPadding(horizontal = 14.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Text(if (cloudVerifying) "Verifying…" else "Verify", color = c.text, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.SemiBold)
+                                Text(if (cloudVerifying) "Verifying…" else "Verify", textAlign = TextAlign.Center, color = c.text, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.SemiBold)
                             }
                             Box(
                                 Modifier
@@ -1265,8 +1322,9 @@ fun SettingsScreen(
                                         onClick = ::saveCloudConfiguration,
                                     )
                                     .appPadding(horizontal = 14.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Text(if (cloudSaving) "Saving…" else "Save", color = c.accent, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Bold)
+                                Text(if (cloudSaving) "Saving…" else "Save", textAlign = TextAlign.Center, color = c.accent, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                         cloudSaveError?.let { message ->
@@ -1284,129 +1342,90 @@ fun SettingsScreen(
 
         // ── 2. APPEARANCE ──────────────────────────────────────────────────
         if (settingsDestination == SettingsDestination.APPEARANCE) item {
-            SettingsSection("APPEARANCE") {
-                // Track the live theme via ThemeRuntime so the active border
-                // updates instantly on tap (settings.theme can lag the async write)
-                // FIXED: 30 — Visual preview cards (120×72dp) replacing pill chips
+            SettingsSection("Appearance") {
                 val activeThemeName by ThemeRuntime.themeName.collectAsStateWithLifecycle()
-                @OptIn(ExperimentalLayoutApi::class)
-                FlowRow(
-                    modifier = Modifier.selectableGroup(),
-                    horizontalArrangement = appSpacedBy(8.dp),
-                    verticalArrangement = appSpacedBy(8.dp),
-                ) {
-                    THEME_TOKENS.forEach { t ->
-                        val active = activeThemeName == t.id
-                        // Determine if this theme's background is light (luminance > 0.5)
-                        // so we can use dark text/borders instead of white ones
-                        val bgLuminance = (0.299f * t.bg.red + 0.587f * t.bg.green + 0.114f * t.bg.blue)
-                        val isLightBg = bgLuminance > 0.5f
-                        val onBgColor = if (isLightBg) Color(0xFF1A1A1A) else Color.White
-                        val cardOverlayColor = if (isLightBg) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.08f)
-                        val borderInactiveColor = if (isLightBg) Color.Black.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f)
-                        Column(
-                            modifier = Modifier
-                                .width(120.dp)
-                                .clip(RoundedCornerShape(IronLogRadius.md.dp))
-                                .background(t.bg)
-                                .border(
-                                    width = if (active) 2.dp else 1.dp,
-                                    color = if (active) t.accent else borderInactiveColor,
-                                    shape = RoundedCornerShape(IronLogRadius.md.dp),
-                                )
-                                .selectable(
-                                    selected = active,
-                                    role = Role.RadioButton,
-                                    onClick = {
-                                        vm.mutateSettingsAsync { it.copy(theme = t.id) }
-                                        ThemeRuntime.setTheme(t.id)
-                                    },
-                                )
-                                .padding(10.dp),
-                            verticalArrangement = appSpacedBy(6.dp),
-                        ) {
-                            // Mini screen preview
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(t.bg),
-                            ) {
-                                // Inner card simulation
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth(0.7f)
-                                        .fillMaxHeight(0.6f)
-                                        .appPadding(4.dp)
-                                        .clip(RoundedCornerShape(4.dp))
-                                        .background(cardOverlayColor)
-                                        .align(Alignment.TopStart),
-                                )
-                                // Accent dot
-                                Box(
-                                    Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(t.accent)
-                                        .align(Alignment.BottomEnd),
-                                )
+                AppearanceThemePicker(activeThemeName) { theme ->
+                    vm.mutateSettingsAsync { it.copy(theme = theme) }
+                    ThemeRuntime.setTheme(theme)
+                }
+                SettingsOptionGroup {
+                    CardShineSettingsCard()
+                    HomeWorkoutMotionSettingsCard()
+                }
+                SettingsOptionGroup {
+                    Text("Rendering", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                    Text("Battery uses a solid tab bar. Balanced enables liquid glass when switched on.",
+                        color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
+                    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = appSpacedBy(10.dp)) {
+                        // CLAUDE-PHONE-013: show the EFFECTIVE mode (the renderer treats every value except "battery" as
+                        // Balanced), so a retained imported raw value still marks Balanced selected. Nothing is rewritten
+                        // until the user taps an option.
+                        val effectiveMode = renderingEffectiveMode(settings.performanceMode)
+                        listOf("battery" to "Battery", "balanced" to "Balanced").forEach { (mode, label) ->
+                            val selected = effectiveMode == mode
+                            Box(Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) c.accentSoft else c.surface)
+                                .border(1.dp, if (selected) c.accent else c.faint, RoundedCornerShape(10.dp))
+                                .heightIn(min = 48.dp)
+                                .selectable(selected = selected, role = Role.RadioButton,
+                                    onClick = { vm.mutateSettingsAsync { it.copy(performanceMode = mode) } })
+                                .padding(12.dp), contentAlignment = Alignment.Center) {
+                                Text(label, color = if (selected) c.accent else c.subtext, textAlign = TextAlign.Center)
                             }
-                            Text(
-                                t.name,
-                                color = if (active) t.accent else onBgColor.copy(alpha = 0.75f),
-                                fontSize = IronLogType.micro.fontSize.sp,
-                                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            )
                         }
                     }
+                    if (settings.performanceMode !in listOf("battery", "balanced")) {
+                        Text("Imported rendering preference retained; currently using Balanced rendering.",
+                            color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
+                    }
+                    LiquidGlassSettingsCard()
                 }
-                CardShineSettingsCard()
-                LiquidGlassSettingsCard()
+                SettingsOptionGroup {
+                    WidgetAppearanceOptions()
+                }
                 TypographySettingsCard()
                 SpacingSettingsCard()
-                Spacer(Modifier.height(appGapDp(4.dp)))
             }
         }
 
         // ── 3. WORKOUT ─────────────────────────────────────────────────────
         if (settingsDestination == SettingsDestination.TRAINING) item {
-            SettingsSection("WORKOUT") {
+            SettingsSection("Workout") {
                 // Weight unit
-                Text("Weight unit", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, modifier = Modifier.padding(bottom = 8.dp))
-                Row(
-                    horizontalArrangement = appSpacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth().appPadding(bottom = 4.dp).selectableGroup(),
-                ) {
-                    listOf("kg", "lbs").forEach { unit ->
-                        val active = settings.weightUnit == unit
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) c.accent.copy(alpha = 0.18f) else c.surface)
-                                .border(1.5.dp, if (active) c.accent else c.faint, RoundedCornerShape(10.dp))
-                                .heightIn(min = 48.dp)
-                                .selectable(
-                                    selected = active,
-                                    role = Role.RadioButton,
-                                    onClick = {
-                                        if (settings.hapticFeedback) HapticsEngine.lightConfirm(context)
-                                        vm.mutateSettingsAsync { it.copy(weightUnit = unit) }
-                                    },
+                SettingsOptionGroup(separated = false) {
+                    Text("Weight unit", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                    Row(
+                        horizontalArrangement = appSpacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth().appPadding(bottom = 4.dp).selectableGroup(),
+                    ) {
+                        listOf("kg", "lbs").forEach { unit ->
+                            val active = settings.weightUnit == unit
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (active) c.accent.copy(alpha = 0.18f) else c.surface)
+                                    .border(1.5.dp, if (active) c.accent else c.faint, RoundedCornerShape(10.dp))
+                                    .heightIn(min = 48.dp)
+                                    .selectable(
+                                        selected = active,
+                                        role = Role.RadioButton,
+                                        onClick = {
+                                            if (settings.hapticFeedback) HapticsEngine.lightConfirm(context)
+                                            vm.mutateSettingsAsync { it.copy(weightUnit = unit) }
+                                        },
+                                    )
+                                    .padding(12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    unit.uppercase(),
+                                    color = if (active) c.accent else c.subtext,
+                                    fontWeight = if (active) FontWeight.Black else FontWeight.Bold,
+                                    fontSize = IronLogType.section.fontSize.sp,
+                                    letterSpacing = 0.sp,
                                 )
-                                .padding(12.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                unit.uppercase(),
-                                color = if (active) c.accent else c.subtext,
-                                fontWeight = if (active) FontWeight.Black else FontWeight.Bold,
-                                fontSize = IronLogType.section.fontSize.sp,
-                                letterSpacing = 2.sp,
-                            )
+                            }
                         }
                     }
                 }
@@ -1417,6 +1436,12 @@ fun SettingsScreen(
                     onPress = { cycleEffort(settings, vm) },
                 )
                 // Rest timers
+                SectionValueRow("Previous performance",
+                    if (settings.previousPerformanceScope == "SAME_PLAN_DAY") "This plan day" else "Any workout",
+                    onPress = {
+                        vm.mutateSettingsAsync { current -> current.copy(previousPerformanceScope =
+                            if (current.previousPerformanceScope == "SAME_PLAN_DAY") "ANY_WORKOUT" else "SAME_PLAN_DAY") }
+                    })
                 SectionValueRow("Rest — normal sets", "${settings.defaultRestSeconds}s", onPress = ::openNormalRestEditor)
                 SectionValueRow("Rest — heavy sets", "${settings.defaultRestHeavySeconds}s", onPress = ::openHeavyRestEditor)
                 SectionValueRow("Bar weight", "${settings.barWeightKg} kg", onPress = ::openBarWeightEditor)
@@ -1451,7 +1476,7 @@ fun SettingsScreen(
 
         // ── 4. TOOLS ───────────────────────────────────────────────────────
         if (settingsDestination == SettingsDestination.TRAINING) item {
-            SettingsSection("TOOLS") {
+            SettingsSection("Tools") {
                 SectionNavRow("Exercise Library", onPress = onOpenExerciseLibrary, hapticsEnabled = settings.hapticFeedback)
                 SectionNavRow("Gym Profiles", onPress = onOpenGymProfiles, hapticsEnabled = settings.hapticFeedback)
                 SectionNavRow("Body Weight Tracker", onPress = onOpenBodyWeight, hapticsEnabled = settings.hapticFeedback)
@@ -1462,7 +1487,12 @@ fun SettingsScreen(
 
         // ── 5. REMINDERS ───────────────────────────────────────────────────
         if (settingsDestination == SettingsDestination.NOTIFICATIONS) item {
-            SettingsSection("REMINDERS") {
+            SettingsSection("During workouts") {
+                WorkoutIslandSettingsCard(balancedRendering = renderingEffectiveMode(settings.performanceMode) == "balanced")
+            }
+        }
+        if (settingsDestination == SettingsDestination.NOTIFICATIONS) item {
+            SettingsSection("Reminders") {
                 if (!notificationsAllowed) {
                     Row(
                         modifier = Modifier
@@ -1475,7 +1505,7 @@ fun SettingsScreen(
                                 }
                                 context.startActivity(intent)
                             }
-                            .appPadding(vertical = 13.dp)
+                            .appPadding(vertical = settingsOptionPadding)
                             .drawBottomBorder(c.faint),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1531,128 +1561,110 @@ fun SettingsScreen(
                 }
                 // Daily reminder time
                 // FIXED: 32 — Replaced uppercase micro label with readable copy
-                Text("Daily reminder time", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp, bottom = 2.dp))
-                Row(horizontalArrangement = appSpacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
-                    OutlinedTextField(
-                        value = dailyReminderInput, onValueChange = { dailyReminderInput = it },
-                        placeholder = { Text("08:00", color = c.muted) },
-                        label = { Text("Time (HH:MM)") },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        trailingIcon = {
-                            IconButton(onClick = { showReminderTimePicker = true }) {
-                                Icon(Icons.Outlined.Schedule, contentDescription = "Pick time", tint = c.muted)
-                            }
-                        },
+                SettingsOptionGroup {
+                    Text("Daily reminder time", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Medium)
+                    Row(horizontalArrangement = appSpacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
+                        OutlinedTextField(
+                            value = dailyReminderInput, onValueChange = { dailyReminderInput = it },
+                            placeholder = { Text("08:00", color = c.muted) },
+                            label = { Text("Time (HH:MM)") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            trailingIcon = {
+                                IconButton(onClick = { showReminderTimePicker = true }) {
+                                    Icon(Icons.Outlined.Schedule, contentDescription = "Pick time", tint = c.muted)
+                                }
+                            },
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(c.accentSoft)
+                                .border(1.dp, c.accentBorder, RoundedCornerShape(10.dp))
+                                .clickable {
+                                    val minutes = parseQuietTimeInput(dailyReminderInput.trim())
+                                    if (minutes == null) {
+                                        reminderStatus = "Enter a valid 24-hour time such as 08:00"
+                                    } else {
+                                        runReminderMutation(
+                                            target = NotificationMutationTarget.REMINDER_TIME,
+                                            successMessage = "Reminder time saved",
+                                            failureMessage = "Reminder time could not be saved or scheduled. Try again.",
+                                        ) { requestToken ->
+                                            check(NotificationCoordinator.updateReminderTime(context, minutes, requestToken))
+                                        }
+                                    }
+                                }
+                                .appPadding(horizontal = 16.dp, vertical = 14.dp)
+                        ) { Text("Apply", color = c.accent, fontWeight = FontWeight.Bold, fontSize = IronLogType.body.fontSize.sp) }
+                    }
+                    // FIXED: 33 — Context link between reminder and quiet hours
+                    Text(
+                        "A reminder inside quiet hours is held until quiet hours end.",
+                        color = c.muted,
+                        fontSize = IronLogType.micro.fontSize.sp,
                     )
+                }
+                // Quiet hours
+                SettingsOptionGroup {
+                    Text("Quiet hours", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Medium)
+                    Row(horizontalArrangement = appSpacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Start", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, modifier = Modifier.padding(bottom = 6.dp))
+                            OutlinedTextField(value = quietStart, onValueChange = { quietStart = it }, placeholder = { Text("22:00", color = c.muted) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text("End", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, modifier = Modifier.padding(bottom = 6.dp))
+                            OutlinedTextField(value = quietEnd, onValueChange = { quietEnd = it }, placeholder = { Text("08:00", color = c.muted) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
                     Box(
                         modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(c.accentSoft)
                             .border(1.dp, c.accentBorder, RoundedCornerShape(10.dp))
                             .clickable {
-                                val minutes = parseQuietTimeInput(dailyReminderInput.trim())
-                                if (minutes == null) {
-                                    reminderStatus = "Enter a valid 24-hour time such as 08:00"
-                                } else {
+                                val s = parseQuietTimeInput(quietStart)
+                                val e = parseQuietTimeInput(quietEnd)
+                                if (s != null && e != null) {
                                     runReminderMutation(
-                                        target = NotificationMutationTarget.REMINDER_TIME,
-                                        successMessage = "Reminder time saved",
-                                        failureMessage = "Reminder time could not be saved or scheduled. Try again.",
+                                        target = NotificationMutationTarget.QUIET_HOURS,
+                                        successMessage = "Reminder settings saved",
+                                        failureMessage = "Quiet hours could not be saved or scheduled. Try again.",
                                     ) { requestToken ->
-                                        check(NotificationCoordinator.updateReminderTime(context, minutes, requestToken))
+                                        check(NotificationCoordinator.updateQuietHours(context, s, e, requestToken))
                                     }
+                                } else {
+                                    reminderStatus = "Use 24-hour times such as 22:00 and 08:00"
                                 }
                             }
-                            .appPadding(horizontal = 16.dp, vertical = 14.dp)
-                    ) { Text("Apply", color = c.accent, fontWeight = FontWeight.Bold, fontSize = IronLogType.body.fontSize.sp) }
-                }
-                // FIXED: 33 — Context link between reminder and quiet hours
-                Text(
-                    "A reminder inside quiet hours is held until quiet hours end.",
-                    color = c.muted,
-                    fontSize = IronLogType.micro.fontSize.sp,
-                    modifier = Modifier.appPadding(top = 4.dp, bottom = 2.dp),
-                )
-                // Quiet hours
-                Text("Quiet hours", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
-                Row(horizontalArrangement = appSpacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Start", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, modifier = Modifier.padding(bottom = 6.dp))
-                        OutlinedTextField(value = quietStart, onValueChange = { quietStart = it }, placeholder = { Text("22:00", color = c.muted) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text("End", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, modifier = Modifier.padding(bottom = 6.dp))
-                        OutlinedTextField(value = quietEnd, onValueChange = { quietEnd = it }, placeholder = { Text("08:00", color = c.muted) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                            .appPadding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) { Text("Save Reminder Settings", textAlign = TextAlign.Center, color = c.accent, fontWeight = FontWeight.Bold, fontSize = IronLogType.body.fontSize.sp) }
+                    if (reminderStatus.isNotBlank()) {
+                        Text(
+                            reminderStatus,
+                            color = c.accent,
+                            fontSize = IronLogType.meta.fontSize.sp,
+                            modifier = Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        )
                     }
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 10.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(c.accentSoft)
-                        .border(1.dp, c.accentBorder, RoundedCornerShape(10.dp))
-                        .clickable {
-                            val s = parseQuietTimeInput(quietStart)
-                            val e = parseQuietTimeInput(quietEnd)
-                            if (s != null && e != null) {
-                                runReminderMutation(
-                                    target = NotificationMutationTarget.QUIET_HOURS,
-                                    successMessage = "Reminder settings saved",
-                                    failureMessage = "Quiet hours could not be saved or scheduled. Try again.",
-                                ) { requestToken ->
-                                    check(NotificationCoordinator.updateQuietHours(context, s, e, requestToken))
-                                }
-                            } else {
-                                reminderStatus = "Use 24-hour times such as 22:00 and 08:00"
-                            }
-                        }
-                        .appPadding(vertical = 12.dp),
-                    contentAlignment = Alignment.Center
-                ) { Text("Save Reminder Settings", color = c.accent, fontWeight = FontWeight.Bold, fontSize = IronLogType.body.fontSize.sp) }
-                if (reminderStatus.isNotBlank()) {
-                    Text(
-                        reminderStatus,
-                        color = c.accent,
-                        fontSize = IronLogType.meta.fontSize.sp,
-                        modifier = Modifier.padding(top = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                    )
-                }
-                // Notification frequency profile
-                Text("Notification frequency", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp, bottom = 8.dp))
-                Row(
-                    horizontalArrangement = appSpacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().appPadding(bottom = 4.dp).selectableGroup(),
-                ) {
-                    listOf("conservative" to "Conservative", "balanced" to "Balanced", "aggressive" to "Aggressive").forEach { (id, label) ->
-                        val active = notifProfileState == id
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) c.accent.copy(alpha = 0.18f) else c.surface)
-                                .border(1.5.dp, if (active) c.accent else c.faint, RoundedCornerShape(10.dp))
-                                .heightIn(min = 48.dp)
-                                .selectable(
-                                    selected = active,
-                                    role = Role.RadioButton,
-                                    onClick = {
-                                        if (settings.hapticFeedback) HapticsEngine.lightConfirm(context)
-                                        notifProfileState = id
-                                        runReminderMutation(
-                                            target = NotificationMutationTarget.FREQUENCY_PROFILE,
-                                            successMessage = "Notification frequency saved",
-                                            failureMessage = "Notification frequency could not be saved. Try again.",
-                                        ) { requestToken ->
-                                            NotificationCoordinator.setFrequencyProfile(context, id, requestToken)
-                                        }
-                                    },
-                                )
-                                .appPadding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(label, color = if (active) c.accent else c.muted, fontSize = IronLogType.meta.fontSize.sp, fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Normal)
+                SettingsOptionGroup {
+                    Text("Notification frequency", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                    GoalChipRow(
+                        listOf("conservative" to "Conservative", "balanced" to "Balanced", "aggressive" to "Aggressive"),
+                        notifProfileState, hapticsEnabled = settings.hapticFeedback,
+                    ) { id ->
+                        notifProfileState = id
+                        runReminderMutation(
+                            target = NotificationMutationTarget.FREQUENCY_PROFILE,
+                            successMessage = "Notification frequency saved",
+                            failureMessage = "Notification frequency could not be saved or scheduled. Try again.",
+                        ) { requestToken ->
+                            NotificationCoordinator.setFrequencyProfile(context, id, requestToken)
                         }
                     }
                 }
@@ -1694,10 +1706,11 @@ fun SettingsScreen(
         // ── 6. DATA & BACKUP ───────────────────────────────────────────────
         if (settingsDestination == SettingsDestination.DATA_PRIVACY) item {
             // FIXED: 34 — Clear All History moved here from HistoryScreen
-            SettingsSection("DATA & BACKUP") {
+            SettingsSection("Data & backup") {
                 SectionNavRow("Privacy & Data", onPress = onOpenPrivacy, hapticsEnabled = settings.hapticFeedback)
+                SectionNavRow("Health Connect", onPress = { showHealthConnect = true }, hapticsEnabled = settings.hapticFeedback)
                 SectionNavRow("Import from Other Apps", onPress = onOpenImportCenter, hapticsEnabled = settings.hapticFeedback)
-                SectionNavRow("Backup & Export", onPress = onOpenDataPortability, hapticsEnabled = settings.hapticFeedback)
+                SectionNavRow("Backups, export & recovery", onPress = onOpenDataPortability, hapticsEnabled = settings.hapticFeedback)
                 SectionNavRow("Export history as CSV", onPress = {
                     scope.launch {
                         dataExportStatus = ""
@@ -1736,9 +1749,19 @@ fun SettingsScreen(
                         modifier = Modifier.padding(vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
-                SectionNavRow(if (historyMutationPending) "History change in progress…" else "Import history from CSV", onPress = {
+                SettingsOptionGroup {
+                    CsvWeightUnitSelector(csvSourceWeightUnit, !historyMutationPending && !csvReading) { unit ->
+                        csvPreviewRequests.invalidate()
+                        csvSourceWeightUnit = unit
+                        csvImportPreview = null
+                        csvImportText = ""
+                        csvImportStatus = ""
+                        showCsvImportConfirm = false
+                    }
+                }
+                SectionNavRow(if (historyMutationPending) "History change in progress…" else if (csvReading) "Reading CSV…" else "Import history from CSV", onPress = {
                     csvPicker.launch(arrayOf("text/csv", "text/plain", "*/*"))
-                }, borderBottom = false, enabled = !historyMutationPending, hapticsEnabled = settings.hapticFeedback)
+                }, borderBottom = false, enabled = !historyMutationPending && !csvReading, hapticsEnabled = settings.hapticFeedback)
             }
         }
 
@@ -1753,7 +1776,7 @@ fun SettingsScreen(
 
         // ── 7. ABOUT ───────────────────────────────────────────────────────
         if (settingsDestination == SettingsDestination.ABOUT) item {
-            SettingsSection("ABOUT") {
+            SettingsSection("About") {
                 SectionRow(borderBottom = true) {
                     Text("Version", color = c.muted, fontSize = IronLogType.body.fontSize.sp, modifier = Modifier.weight(1f))
                     Text("IronLog $versionName", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
@@ -1778,7 +1801,7 @@ fun SettingsScreen(
             title = { Text("Clear All History?") },
             text = {
                 Column(verticalArrangement = appSpacedBy(8.dp)) {
-                    Text("This will permanently delete completed workout history. An active workout is preserved. This action cannot be undone.")
+                    Text(CLEAR_HISTORY_CONFIRM_TEXT)
                     clearHistoryError?.let {
                         Text(it, color = c.danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
@@ -2110,7 +2133,7 @@ fun SettingsScreen(
                 }) { Text("SET", color = c.accent) }
             },
             dismissButton = {
-                TextButton(onClick = { showReminderTimePicker = false }) { Text("CANCEL", color = c.muted) }
+                TextButton(onClick = { showReminderTimePicker = false }) { Text("Cancel", color = c.muted) }
             },
         )
     }
@@ -2176,31 +2199,8 @@ fun SettingsScreen(
 
 }
 
-private fun buildHistoryCsv(history: List<com.ironlog.app.ui.model.HistoryEntry>): String {
-    val header = "date,workout_name,exercise_name,set,weight_kg,reps,type"
-    val rows = history.flatMap { h ->
-        h.exercises.flatMap { ex ->
-            ex.sets.mapIndexed { idx, st ->
-                listOf(
-                    h.date.substringBefore('T'),
-                    h.name,
-                    ex.name,
-                    (idx + 1).toString(),
-                    st.weight.toString(),
-                    st.reps.toString(),
-                    st.type,
-                ).joinToString(",") { csvEscape(it) }
-            }
-        }
-    }
-    return (listOf(header) + rows).joinToString("\n")
-}
-
-private fun csvEscape(v: String): String {
-    val mustQuote = v.contains(",") || v.contains("\"") || v.contains("\n")
-    val cleaned = v.replace("\"", "\"\"")
-    return if (mustQuote) "\"$cleaned\"" else cleaned
-}
+private fun buildHistoryCsv(history: List<com.ironlog.app.ui.model.HistoryEntry>): String =
+    com.ironlog.app.data.export.WorkoutCsvCodec.encode(history)
 
 // ── Shared composables ────────────────────────────────────────────────────────
 
@@ -2217,47 +2217,25 @@ private fun SettingsConsoleLanding(
     Column(verticalArrangement = appSpacedBy(16.dp)) {
         Column(Modifier.appPadding(start = 4.dp, end = 4.dp, bottom = 2.dp)) {
             Text(
-                "SETTINGS",
+                "Preferences",
                 color = c.muted,
                 fontSize = IronLogType.eyebrow.fontSize.sp,
                 fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
                 letterSpacing = IronLogType.eyebrow.letterSpacing.sp,
             )
             Text(
-                "Training Console",
+                "Settings",
                 color = c.text,
                 fontWeight = FontWeight(IronLogType.metric.fontWeight),
-                fontSize = IronLogType.metric.fontSize.sp,
+                fontSize = IronLogType.title.fontSize.sp,
                 modifier = Modifier.semantics { heading() },
             )
             Text(
-                "Your training setup, integrations and local data in six focused areas.",
+                if (initialized) "Stored on this device" else "Loading local settings…",
                 color = c.subtext,
                 fontSize = IronLogType.body.fontSize.sp,
                 lineHeight = IronLogType.body.lineHeight.sp,
             )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(IronLogRadius.lg.dp))
-                .background(c.surface)
-                .border(1.dp, c.cardBorder, RoundedCornerShape(IronLogRadius.lg.dp))
-                .appPadding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = appSpacedBy(2.dp)) {
-                Text("LOCAL TRAINING RECORD", color = c.muted, fontSize = IronLogType.micro.fontSize.sp, letterSpacing = 1.2.sp)
-                Text(
-                    if (initialized) "Ready on this device" else "Loading local settings…",
-                    color = c.text,
-                    fontSize = IronLogType.body.fontSize.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Text("6 AREAS", color = c.accent, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 1.1.sp)
         }
 
         OutlinedTextField(
@@ -2270,7 +2248,7 @@ private fun SettingsConsoleLanding(
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         )
 
-        SettingsSection(if (query.isBlank()) "DESTINATIONS" else "SEARCH RESULTS") {
+        SettingsSection(if (query.isBlank()) "Settings categories" else "Search results") {
             if (destinations.isEmpty()) {
                 Column(
                     Modifier.fillMaxWidth().appPadding(vertical = 12.dp),
@@ -2283,7 +2261,7 @@ private fun SettingsConsoleLanding(
                 destinations.forEachIndexed { index, spec ->
                     SettingsConsoleDestinationRow(
                         spec = spec,
-                        status = statuses[spec.destination].orEmpty(),
+                        status = if (initialized) statuses[spec.destination].orEmpty() else "Loading…",
                         borderBottom = index != destinations.lastIndex,
                         onPress = { onOpen(spec.destination) },
                     )
@@ -2306,7 +2284,7 @@ private fun SettingsConsoleDestinationRow(
             .fillMaxWidth()
             .heightIn(min = 64.dp)
             .clickable(role = Role.Button, onClick = onPress)
-            .appPadding(vertical = 11.dp)
+            .appPadding(vertical = 10.dp)
             .then(if (borderBottom) Modifier.drawBottomBorder(c.faint) else Modifier),
         horizontalArrangement = appSpacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2362,13 +2340,13 @@ private fun SettingsDangerZone(
         border = BorderStroke(1.dp, c.danger.copy(alpha = 0.72f)),
         shape = RoundedCornerShape(IronLogRadius.xl.dp),
     ) {
-        Column(Modifier.fillMaxWidth().appPadding(16.dp)) {
+        Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding)) {
             Text(
-                "DANGER AREA",
+                "Delete data",
                 color = c.danger,
                 fontSize = IronLogType.eyebrow.fontSize.sp,
-                fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 2.4.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.sp,
                 modifier = Modifier.semantics { heading() },
             )
             Text(
@@ -2380,7 +2358,7 @@ private fun SettingsDangerZone(
             )
             DangerActionRow(
                 title = "Clear completed history",
-                consequence = "Deletes completed workouts; the active workout is preserved.",
+                consequence = CLEAR_HISTORY_ROW_TEXT,
                 enabled = !historyMutationPending,
                 borderBottom = true,
                 hapticsEnabled = hapticsEnabled,
@@ -2417,7 +2395,7 @@ private fun DangerActionRow(
                 if (hapticsEnabled) HapticsEngine.lightConfirm(context)
                 onPress()
             }
-            .appPadding(vertical = 11.dp)
+            .appPadding(vertical = 10.dp)
             .then(if (borderBottom) Modifier.drawBottomBorder(c.faint) else Modifier),
         horizontalArrangement = appSpacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2455,13 +2433,14 @@ private fun SettingsSection(title: String, content: @Composable ColumnScope.() -
         border = BorderStroke(1.dp, c.cardBorder),
         shape = RoundedCornerShape(IronLogRadius.xl.dp),
     ) {
-        Column(Modifier.fillMaxWidth().appPadding(16.dp)) {
+        Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding)) {
             Text(
                 title,
-                color = c.muted,
-                fontSize = IronLogType.eyebrow.fontSize.sp,
-                letterSpacing = 3.sp,
-                modifier = Modifier.padding(bottom = 12.dp).semantics { heading() },
+                color = c.subtext,
+                fontSize = IronLogType.body.fontSize.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.sp,
+                modifier = Modifier.appPadding(bottom = 8.dp).semantics { heading() },
             )
             content()
         }
@@ -2469,14 +2448,13 @@ private fun SettingsSection(title: String, content: @Composable ColumnScope.() -
 }
 
 @Composable
-private fun SectionRow(borderBottom: Boolean = true, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+private fun SectionRow(modifier: Modifier = Modifier, borderBottom: Boolean = true, content: @Composable RowScope.() -> Unit) {
     val c = useTheme()
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .then(if (borderBottom) Modifier.border(BorderStroke(0.dp, Color.Transparent)) else Modifier)
-            .appPadding(vertical = 13.dp)
+            .appPadding(vertical = settingsOptionPadding)
             .then(if (borderBottom) Modifier.drawBottomBorder(c.faint) else Modifier),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
@@ -2497,10 +2475,10 @@ private fun SectionValueRow(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clickable(role = Role.Button, onClick = onPress)
-            .appPadding(vertical = 13.dp)
+            .appPadding(vertical = settingsOptionPadding)
             .then(if (borderBottom) Modifier.drawBottomBorder(c.faint) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = appSpacedBy(12.dp),
     ) {
         Text(label, color = c.text, fontSize = IronLogType.body.fontSize.sp, modifier = Modifier.weight(1f))
         Text(value, color = c.subtext, fontSize = IronLogType.body.fontSize.sp)
@@ -2526,9 +2504,10 @@ private fun SettingsSwitchRow(
                 role = Role.Switch,
                 onValueChange = onCheckedChange,
             )
-            .appPadding(vertical = 13.dp)
+            .appPadding(vertical = settingsOptionPadding)
             .then(if (borderBottom) Modifier.drawBottomBorder(c.faint) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = appSpacedBy(12.dp),
     ) {
         Text(label, color = c.text, fontSize = IronLogType.body.fontSize.sp, modifier = Modifier.weight(1f))
         IronLogSwitch(
@@ -2557,9 +2536,9 @@ private fun SectionNavRow(
                 if (hapticsEnabled) HapticsEngine.lightConfirm(context)
                 onPress()
             }
-            .padding(vertical = 13.dp)
+            .appPadding(vertical = settingsOptionPadding)
             .then(if (borderBottom) Modifier.drawBottomBorder(c.faint) else Modifier),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = appSpacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = if (enabled) c.text else c.muted, fontSize = IronLogType.body.fontSize.sp, modifier = Modifier.weight(1f))
@@ -2607,10 +2586,12 @@ private fun GoalChipRow(options: List<Pair<String, String>>, selected: String, h
                             onSelect(id)
                         },
                     )
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     label,
+                    textAlign = TextAlign.Center,
                     color = if (active) c.accent else c.subtext,
                     fontSize = IronLogType.meta.fontSize.sp,
                     fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Bold,
@@ -2667,4 +2648,10 @@ fun formatDecisionLabel(entry: Map<String, Any?>): String {
 }
 fun formatDecisionTime(entry: Map<String, Any?>): String = ((if (entry["outcome"] == "sent") entry["scheduledFor"] else entry["at"]) ?: "").toString().replace("T", " ").take(16)
 
+/** CLAUDE-PHONE-010: matches WorkoutRepository.clearCompletedWorkouts (every COMPLETED strength row and every COMPLETED cardio session of any sport, with routes and events). */
+internal const val CLEAR_HISTORY_ROW_TEXT = "Deletes all completed strength and cardio activities, including walks, indoor machines and saved routes. Active sessions are kept."
+internal const val CLEAR_HISTORY_CONFIRM_TEXT = "This permanently deletes every completed activity: strength workouts and all cardio (runs, rides, walks and indoor machine sessions), including their saved routes. A workout or cardio session that is still active is kept. This cannot be undone."
 
+/** Effective rendering choice shown in Appearance; mirrors navigationGraphicsEnabled() in the tab bar (read-only use). */
+internal fun renderingEffectiveMode(rawPerformanceMode: String?): String =
+    if (com.ironlog.app.navigation.navigationGraphicsEnabled(rawPerformanceMode)) "balanced" else "battery"

@@ -1,8 +1,6 @@
 package com.ironlog.app.widget
 
 import android.content.Context
-import androidx.compose.ui.unit.DpSize
-import androidx.compose.ui.unit.dp
 import androidx.glance.GlanceId
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
@@ -12,19 +10,16 @@ import androidx.glance.currentState
 
 class DashboardWidget : GlanceAppWidget() {
     override val stateDefinition = WidgetStateDefinition
-    override val sizeMode: SizeMode = SizeMode.Responsive(
-        setOf(
-            DpSize(110.dp, 110.dp),
-            DpSize(180.dp, 180.dp),
-            DpSize(220.dp, 320.dp),
-            DpSize(320.dp, 160.dp),
-        )
-    )
+    override val sizeMode: SizeMode = SizeMode.Responsive(forgeWidgetSizes)
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
+        val fontScale = context.resources.configuration.fontScale
+        val appearance = WidgetAppearance.read(context)
         provideContent {
             ForgeFoxWidgetContent(
                 state = currentState(),
+                fontScale = fontScale,
+                appearance = appearance,
                 preferredLayout = ForgeWidgetLayoutClass.WIDE,
             )
         }

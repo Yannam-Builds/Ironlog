@@ -15,11 +15,11 @@ enum class NanoAvailability {
     NEEDS_DOWNLOAD,
     /**
      * AICore is present but the Gemini Nano LLM feature (ID ≥ 10000) has not been
-     * deployed to this device yet. This is resolved via a Google Play system update,
+     * prepared until the device runtime is updated,
      * not by the app itself.
      */
     NEEDS_SYSTEM_UPDATE,
-    /** This device/OS version does not support on-device Gemini Nano. */
+    /** On-device Gemini Nano is unavailable on this device/runtime. */
     UNSUPPORTED,
 }
 
@@ -90,7 +90,7 @@ object GeminiNanoEngine {
 
     /**
      * AICore ErrorCode constants (from GenerativeAIException.ErrorCode, which is an IntDef annotation):
-     *   NOT_AVAILABLE     =   8  → model not yet downloaded, device IS supported
+     *   NOT_AVAILABLE     =   8  → inference engine unavailable; no download promise
      *   BINDING_FAILURE   = 601  → AICore service not present on this device
      *   SERVICE_DISCONNECTED = 602
      *   BINDING_DIED      = 603
@@ -232,8 +232,9 @@ Note any imbalances or missing movement patterns in 2–3 sentences. Under 70 wo
         recentReps: Int,
         trend: String,
         policy: ResolvedProgressionPolicy = ResolvedProgressionPolicy.conservativeDefault(),
+        weightUnit: String = "kg",
     ): String = withContext(Dispatchers.IO) {
-        val prompt = buildProgressionExplanationPrompt(exerciseName, recentWeightKg, recentReps, trend, policy)
+        val prompt = buildProgressionExplanationPrompt(exerciseName, recentWeightKg, recentReps, trend, policy, weightUnit)
 
         generateOrFallback(
             context = context,

@@ -105,13 +105,13 @@ internal fun BoxScope.LiquidGlassBackground(
         val lensSize = Size(lens.width, lens.height)
         val lensRadius = CornerRadius(lens.height / 2)
         drawRoundRect(Brush.verticalGradient(
-            listOf(colors.tabBg.copy(alpha = if (light) .09f else .16f),
-                colors.tabBg.copy(alpha = if (light) .16f else .25f),
+            listOf((if (light) colors.accent.copy(alpha = .14f) else colors.tabBg.copy(alpha = .16f)),
+                (if (light) Color.Black.copy(alpha = .08f) else colors.tabBg.copy(alpha = .25f)),
                 Color.White.copy(alpha = (if (light) .24f else .12f) + .06f * press)),
             startY = lens.top, endY = lens.bottom), lensTop, lensSize, lensRadius)
         run {
-            drawRoundRect(Brush.linearGradient(listOf(Color.White.copy(alpha = .30f + .10f * press),
-                Color.White.copy(alpha = .03f), Color.White.copy(alpha = .14f)),
+            drawRoundRect(Brush.linearGradient(listOf((if (light) Color.Black.copy(alpha = .08f) else Color.White.copy(alpha = .30f + .10f * press)),
+                Color.White.copy(alpha = .03f), (if (light) colors.accent.copy(alpha = .14f) else Color.White.copy(alpha = .14f))),
                 start = lensTop, end = Offset(lens.right, lens.bottom)),
                 lensTop, lensSize, lensRadius, style = Stroke(.75.dp.toPx()))
         }

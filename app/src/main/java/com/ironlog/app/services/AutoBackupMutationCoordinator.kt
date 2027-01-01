@@ -19,6 +19,8 @@ internal class LatestWinsMutationGate {
 
     fun isCurrent(token: Long): Boolean = latestToken.get() == token
 
+    suspend fun <T> runSerialized(mutation: suspend () -> T): T = mutationMutex.withLock { mutation() }
+
     suspend fun runIfCurrent(token: Long, mutation: suspend () -> Unit): Boolean =
         mutationMutex.withLock {
             if (!isCurrent(token)) return@withLock false
@@ -35,6 +37,8 @@ internal object AutoBackupMutationCoordinator {
     fun currentToken(): Long = gate.currentToken()
 
     fun isCurrent(token: Long): Boolean = gate.isCurrent(token)
+
+    suspend fun <T> runSerialized(mutation: suspend () -> T): T = gate.runSerialized(mutation)
 
     suspend fun runIfCurrent(token: Long, mutation: suspend () -> Unit): Boolean =
         gate.runIfCurrent(token, mutation)

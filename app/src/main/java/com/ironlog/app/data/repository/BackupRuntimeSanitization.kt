@@ -2,6 +2,28 @@ package com.ironlog.app.data.repository
 
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
+
+internal fun cloudSettingsForDevice(raw: String?): JSONObject = filterAppSettings(raw, keepCloud = true)
+
+internal fun transferableAppSettings(raw: String): String = filterAppSettings(raw, keepCloud = false).toString()
+
+private fun filterAppSettings(raw: String?, keepCloud: Boolean): JSONObject {
+    val settings = runCatching {
+        when (val value = raw?.let { JSONTokener(it).nextValue() }) {
+            is JSONObject -> value
+            is String -> JSONObject(value)
+            else -> JSONObject()
+        }
+    }.getOrElse { JSONObject() }
+    val keys = settings.keys()
+    while (keys.hasNext()) {
+        val key = keys.next()
+        val deviceLocal = key == "intelligenceMode" || key.startsWith("cloudAi")
+        if (deviceLocal != keepCloud) keys.remove()
+    }
+    return settings
+}
 
 internal data class BackupRuntimeSanitization(
     val data: JSONObject,
@@ -19,7 +41,9 @@ internal fun isTransientBackupRuntimeSetting(key: String): Boolean {
             "snooze_until",
             "notification_last_app_foreground_epoch_ms",
             "pending_nav_route",
+            "last_restore_receipt",
             "last_auto_backup_ms",
+            "last_auto_backup_error",
             "last_successful_backup_ms",
         )
 }
@@ -69,8 +93,12 @@ internal fun sanitizeBackupRuntimeData(source: JSONObject): BackupRuntimeSanitiz
 
     data.optJSONArray("app_settings")?.let { rows ->
         data.put("app_settings", rows.filterObjects { row ->
-            val transferable = !isTransientBackupRuntimeSetting(row.optString("key"))
+            val key = row.optString("key").trim()
+            val transferable = !isTransientBackupRuntimeSetting(key)
             if (!transferable) skipped++
+            if (key == IRONLOG_SETTINGS_KEY && row.opt("value") is String) {
+                row.put("value", transferableAppSettings(row.getString("value")))
+            }
             transferable
         })
     }
@@ -81,7 +109,8 @@ internal fun sanitizeBackupRuntimeData(source: JSONObject): BackupRuntimeSanitiz
 private inline fun JSONArray.filterObjects(predicate: (JSONObject) -> Boolean): JSONArray =
     JSONArray().also { output ->
         for (index in 0 until length()) {
-            val row = optJSONObject(index) ?: continue
-            if (predicate(row)) output.put(row)
+            // Only remove known live rows. Keep malformed entries for the strict validator.
+            val row = optJSONObject(index)
+            if (row == null) output.put(get(index)) else if (predicate(row)) output.put(row)
         }
     }

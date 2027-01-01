@@ -8,6 +8,7 @@ import com.ironlog.app.data.repository.SettingsRepository
 import com.ironlog.app.data.repository.AppearanceBackupRegistry
 import com.ironlog.app.data.repository.reconcileCurrentAthleteBodyweight
 import com.ironlog.app.services.BackupScheduler
+import com.ironlog.app.services.AutoBackupMutationCoordinator
 import com.ironlog.app.services.NotificationCoordinator
 import com.ironlog.app.services.WorkoutForegroundService
 import com.ironlog.app.services.WorkoutNotificationActionInbox
@@ -25,7 +26,7 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 
 class IronLogApplication : Application() {
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val appScope = CoroutineScope(SupervisorJob() + com.ironlog.app.data.objectbox.DatabaseIo)
     private val acceptedMutations = AcceptedMutationCoordinator(appScope)
     internal val acceptedMutationCount get() = acceptedMutations.inFlightCount
 
@@ -68,21 +69,18 @@ class IronLogApplication : Application() {
             WorkoutExerciseSnapshotMigration.run(ObjectBox.store)
             WidgetUpdateWorker.enqueuePeriodic(this@IronLogApplication)
         }
-        scheduleAutoBackupIfEnabled()
+        reconcileBackgroundSchedules()
     }
 
-    private fun scheduleAutoBackupIfEnabled() {
+    private fun reconcileBackgroundSchedules() {
         appScope.launch {
             runCatching {
-                val repo = SettingsRepository()
-                val autoBackupEnabled = repo.getBoolean("auto_backup_enabled", false)
-                if (autoBackupEnabled) {
-                    val hour = repo.getString("auto_backup_hour")?.toIntOrNull() ?: 3
-                    val minute = repo.getString("auto_backup_minute")?.toIntOrNull() ?: 0
-                    BackupScheduler.scheduleDaily(this@IronLogApplication, hour, minute)
+                AutoBackupMutationCoordinator.runSerialized {
+                    BackupScheduler.reconcile(this@IronLogApplication)
                 }
-                NotificationCoordinator.reconcile(this@IronLogApplication)
-            }.onFailure { Timber.e(it, "Could not reconcile background schedules at startup") }
+            }.onFailure { Timber.e(it, "Could not reconcile automatic backups at startup") }
+            runCatching { NotificationCoordinator.reconcile(this@IronLogApplication) }
+                .onFailure { Timber.e(it, "Could not reconcile notifications at startup") }
         }
     }
 

@@ -1,5 +1,6 @@
 package com.ironlog.app.data.objectbox
 
+import com.ironlog.app.domain.gamification.fastestPositiveMileTime
 import org.json.JSONObject
 import io.objectbox.BoxStore
 
@@ -101,7 +102,7 @@ object WorkoutImportProvenanceMigration {
                 latest.baselinePullups = calibrations.maxOf { it.baselinePullups }
                 latest.baselineBenchKg = calibrations.maxOf { it.baselineBenchKg }
                 latest.baselineLatPulldownKg = calibrations.maxOf { it.baselineLatPulldownKg }
-                latest.baselineMileRunSeconds = calibrations.maxOf { it.baselineMileRunSeconds }
+                latest.baselineMileRunSeconds = fastestPositiveMileTime(calibrations.asSequence().map { it.baselineMileRunSeconds })
                 calibrationBox.put(latest)
             }
     }

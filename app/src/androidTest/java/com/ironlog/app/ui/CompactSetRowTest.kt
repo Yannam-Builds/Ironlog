@@ -35,8 +35,9 @@ class CompactSetRowTest {
             } }
         }
         compose.onNodeWithText("BW − 20 kg × 8").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Edit").performClick()
-        compose.onNode(hasSetTextAction() and hasText("ASSISTANCE (KG)")).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Actions for set 1").performClick()
+        compose.onNodeWithText("Edit set").performClick()
+        compose.onNode(hasSetTextAction() and hasText("ASSISTANCE (kg)")).assertIsDisplayed()
     }
 
     @Test fun poundsEditStartsWithDisplayUnitsInsteadOfStoredKilograms() {
@@ -45,7 +46,8 @@ class CompactSetRowTest {
                 SetRow(LoggedSet(id = "pounds-set", weight = 100.0, reps = 8.0), 0, 0, {}, "off", false, "lbs")
             } }
         }
-        compose.onNodeWithContentDescription("Edit").performClick()
+        compose.onNodeWithContentDescription("Actions for set 1").performClick()
+        compose.onNodeWithText("Edit set").performClick()
         val field = compose.onNode(hasSetTextAction() and hasText("LBS"))
         val values = field.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text.toDouble()
         assertEquals(220.462, values, 0.01)
@@ -61,47 +63,50 @@ class CompactSetRowTest {
         capture("compact-set-normal.png")
     }
 
-    @Test fun effortSavesOnlyOnConfirmationAndCanBeCleared() {
+    @Test fun effortChipsCommitOnlyTheSelectedValueAndCanBeCleared() {
         val actions = mutableListOf<WorkoutAction>()
         render(actions = actions)
         compose.onNodeWithContentDescription("RIR for set 1").performClick()
-        compose.onNodeWithContentDescription("RIR value").performTextReplacement("2")
         compose.runOnIdle { assertTrue(actions.isEmpty()) }
-        compose.onNodeWithText("Save").performClick()
+        compose.onNodeWithContentDescription("RIR 2 for set 1").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(WorkoutAction.SetRir(0, 0, 2), actions.single()) }
-        compose.onNodeWithText("RIR 2").assertExists()
-        compose.onNodeWithContentDescription("RIR for set 1").performClick()
-        compose.onNodeWithContentDescription("RIR value").performTextClearance()
-        compose.onNodeWithText("Save").performClick()
+        compose.onNodeWithContentDescription("RIR for set 1").assertTextEquals("RIR", "2").performClick()
+        compose.onNodeWithText("Clear RIR").performClick()
         compose.runOnIdle { assertEquals(WorkoutAction.SetRir(0, 0, null), actions.last()) }
         compose.onNodeWithContentDescription("RPE for set 1").performClick()
-        compose.onNodeWithContentDescription("RPE value").performTextReplacement("7.5")
-        compose.onNodeWithText("Save").performClick()
+        compose.onNodeWithContentDescription("RPE 7.5 for set 1").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(WorkoutAction.SetRpe(0, 0, 7.5), actions.last()) }
     }
 
     @Test fun controlsStaySeparateAndTappableAtNarrowWidthWithLargeText() {
         render(fontScale = 2f, width = 272)
-        val nodes = listOf("RIR for set 1", "RPE for set 1", "Note", "Edit", "Delete")
-            .map { compose.onNodeWithContentDescription(it).assertIsDisplayed().getUnclippedBoundsInRoot() }
-        nodes.forEach { assertTrue(it.right - it.left >= 48.dp); assertTrue(it.bottom - it.top >= 48.dp) }
+        val nodes = listOf("RIR for set 1", "RPE for set 1", "Set 1 type", "Actions for set 1")
+            .map {
+                val node = compose.onNodeWithContentDescription(it).assertIsDisplayed().fetchSemanticsNode()
+                val minimum = with(compose.density) { 48.dp.roundToPx() }
+                assertTrue("$it is too small: ${node.size}", node.size.width >= minimum && node.size.height >= minimum)
+                node.boundsInRoot
+            }
         for (i in nodes.indices) for (j in i + 1 until nodes.size) {
             val a = nodes[i]; val b = nodes[j]
             assertFalse("Controls overlap", a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)
         }
         capture("compact-set-large-text.png")
+        compose.onNodeWithContentDescription("Actions for set 1").performClick()
+        listOf("Edit set", "Add note", "Delete set").forEach {
+            compose.onNodeWithText(it).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        }
     }
 
-    @Test fun invalidEffortCannotSaveAndCancelDoesNotMutate() {
+    @Test fun fractionalRirCannotBeSelectedAndCollapsingDoesNotMutate() {
         val actions = mutableListOf<WorkoutAction>()
         render(actions = actions)
         compose.onNodeWithContentDescription("RIR for set 1").performClick()
-        compose.onNodeWithContentDescription("RIR value").performTextReplacement("2.5")
-        compose.onNodeWithText("Save").assertIsNotEnabled()
-        compose.onNodeWithText("Cancel").performClick()
-        compose.runOnIdle { assertTrue(actions.isEmpty()) }
+        compose.onNodeWithContentDescription("RIR 2 for set 1").assertExists()
+        compose.onNodeWithContentDescription("RIR 2.5 for set 1").assertDoesNotExist()
         compose.onNodeWithContentDescription("RIR for set 1").performClick()
-        compose.onNodeWithContentDescription("RIR value").assertTextEquals("RIR", "")
+        compose.onNodeWithText("Clear RIR").assertDoesNotExist()
+        compose.runOnIdle { assertTrue(actions.isEmpty()) }
     }
 
     private fun capture(name: String) {

@@ -47,6 +47,40 @@ class LocalRestoreSnapshotStoreTest {
         assertEquals("synthetic unrelated data", outside.readText())
     }
 
+    @Test fun `gallery clear keeps private copies until recovery photos are separately removed`() {
+        val files = temporary.newFolder("files")
+        val recovery = File(files, "restore-recovery")
+        val original = photo(files, "photo_123.jpg", "synthetic image")
+        val storage = ProgressPhotoStorage(files, authority)
+        val store = LocalRestoreSnapshotStore(files, recovery, authority)
+        val backup = payload("a" to original.toURI().toString())
+        val workouts = JSONArray().put(JSONObject().put("id", "workout"))
+        backup.getJSONObject("data").put("workouts", workouts)
+        val checkpoint = store.save(backup)
+        val originalCheckpointText = checkpoint.readText()
+        val otherCheckpoint = store.save(backup)
+        val externalCopy = File(files, "exported-photos.zip").apply { writeText("export") }
+
+        assertTrue(storage.deleteOwnedReference(original.toURI().toString()))
+        assertTrue(store.hasPhotoCopies())
+        val reference = store.restorePhotoReferences(checkpoint, originalCheckpointText).getValue("a")
+        assertEquals("synthetic image", File(URI(reference)).readText())
+        store.discardRestoredPhotos(mapOf("a" to reference))
+
+        store.removePhotoCopies()
+        store.removePhotoCopies()
+        assertFalse(store.hasPhotoCopies())
+        assertEquals("export", externalCopy.readText())
+        for (retained in listOf(checkpoint, otherCheckpoint)) {
+            val stored = retained.readText()
+            val data = JSONObject(stored).getJSONObject("data")
+            assertEquals(workouts.toString(), data.getJSONArray("workouts").toString())
+            assertEquals(0, data.getJSONArray("progress_photos").length())
+            assertTrue(store.restorePhotoReferences(retained, stored).isEmpty())
+        }
+        assertThrows(Exception::class.java) { store.restorePhotoReferences(checkpoint, originalCheckpointText) }
+    }
+
     @Test fun `missing owned image prevents publishing a misleading checkpoint`() {
         val files = temporary.newFolder("files")
         val missing = File(File(files, "progress_photos").apply { mkdirs() }, "photo_123.jpg")

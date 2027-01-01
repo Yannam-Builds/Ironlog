@@ -1,20 +1,16 @@
-﻿package com.ironlog.app.ui.screens.home
+package com.ironlog.app.ui.screens.home
 
-import com.ironlog.app.ui.theme.appGapDp
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,11 +31,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.FitnessCenter
-import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Loop
 import androidx.compose.material.icons.outlined.MonitorWeight
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
@@ -47,18 +43,27 @@ import com.ironlog.app.ui.theme.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import com.ironlog.app.services.island.WorkoutIslandPrefs
+import com.ironlog.app.services.island.WorkoutEffect
+import com.ironlog.app.ui.components.workoutTouchGlint
+import com.ironlog.app.ui.components.workoutProgressFill
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.painterResource
+import coil3.compose.AsyncImage
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import com.ironlog.app.ui.animatedCardShine
+import com.ironlog.app.ui.components.pressDepth
+import com.ironlog.app.ui.components.workoutCardShine
+import com.ironlog.app.ui.components.workoutPerimeter
+import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -73,6 +78,7 @@ import com.ironlog.app.ui.model.HistoryEntry
 import com.ironlog.app.ui.model.UiPlanDay
 import com.ironlog.app.ui.components.IronGradeBadge
 import com.ironlog.app.ui.components.AchievementBadge
+import com.ironlog.app.ui.components.InlineDisclosure
 import com.ironlog.app.ui.components.ironGradeColor
 import com.ironlog.app.ui.theme.IronLogRadius
 import com.ironlog.app.ui.theme.IronLogThemeTokens
@@ -80,7 +86,6 @@ import com.ironlog.app.ui.theme.IronLogType
 import com.ironlog.app.ui.viewmodel.AppDataViewModel
 import com.ironlog.app.domain.intelligence.RecoveryReadinessEngine
 import com.ironlog.app.domain.intelligence.TrainingIntelligenceEngine
-import com.ironlog.app.domain.intelligence.TrainingIntelligenceProfile
 import com.ironlog.app.domain.intelligence.TrainingDayPreferences
 import com.ironlog.app.domain.intelligence.WorkoutSuggestionEngine
 import android.app.Application
@@ -104,26 +109,25 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
-import java.time.temporal.WeekFields
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items as lazyItems
-import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 import com.ironlog.app.data.repository.SettingsRepository
 import com.ironlog.app.data.repository.ProgressionPolicySnapshot
 import com.ironlog.app.data.repository.ProgressionPolicyStore
 import com.ironlog.app.domain.gamification.DailyProofStatus
-import com.ironlog.app.domain.gamification.dailyWorkoutStreakDays
-import com.ironlog.app.domain.gamification.parseHistoryLocalDate
 import com.ironlog.app.domain.gamification.IronGrade
 import com.ironlog.app.domain.badges.BadgeDefinitions
 import com.ironlog.app.domain.intelligence.ManualRecoveryInput
 import com.ironlog.app.domain.intelligence.ProgressionAction
 import com.ironlog.app.domain.intelligence.ProgressionAdvice
 import com.ironlog.app.domain.intelligence.ProgressionRecommendationEngine
+import com.ironlog.app.domain.intelligence.ReadinessCalibrationEngine
+import com.ironlog.app.domain.intelligence.RecoverySnapshot
 import com.ironlog.app.domain.intelligence.ResolvedProgressionPolicy
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.foundation.horizontalScroll
@@ -138,6 +142,7 @@ fun HomeScreen(
     vm: AppDataViewModel = viewModel(),
     onStartWorkout: (planId: String, dayId: String) -> Unit = { _, _ -> },
     onStartEmptyWorkout: () -> Unit = {},
+    onOpenCardio: (com.ironlog.app.domain.cardio.CardioSport, String) -> Unit = { _, _ -> },
     onOpenBodyWeight: () -> Unit = {},
     onOpenRecovery: () -> Unit = {},
     onOpenTrainingIntelligence: () -> Unit = {},
@@ -156,7 +161,7 @@ fun HomeScreen(
             ObjectBox.store,
         )
     )
-    val nowEpochMs by com.ironlog.app.ui.state.rememberPresentationTime()
+    val nowEpochMs = com.ironlog.app.ui.state.rememberPresentationTime().value
     val gamState by gamificationVm.uiState.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
     var latestBodyweight by remember { mutableStateOf<Double?>(null) }
@@ -172,31 +177,40 @@ fun HomeScreen(
     }
 
     val homeSettingsRepo = remember { SettingsRepository() }
-    val painRegions = com.ironlog.app.domain.intelligence.RECOVERY_REGIONS
+    val painRegions = com.ironlog.app.domain.intelligence.RECOVERY_PAIN_REGIONS
     val observedSettings by remember(homeSettingsRepo) {
         homeSettingsRepo.observeStrings(
-            setOf("active_workout_day_name", "active_workout_start_ms", "manual_recovery_input") +
+            setOf("active_workout_id", "active_workout_day_name", "active_workout_start_ms", "manual_recovery_input", "bodyweight_goal") +
                 painRegions.map { "pain_flag_$it" },
         )
     }.collectAsStateWithLifecycle(initialValue = emptyMap())
+    // Do not offer to start a new session until the durable active-session key has loaded.
+    if ("active_workout_id" !in observedSettings) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            androidx.compose.material3.CircularProgressIndicator(color = c.accent)
+        }
+        return
+    }
+    val activeWorkoutId = observedSettings["active_workout_id"]?.takeIf(String::isNotBlank)
     val activeWorkoutDayName = observedSettings["active_workout_day_name"]?.takeIf(String::isNotBlank)
+    val goalWeight = observedSettings["bodyweight_goal"]?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 }
     val activeWorkoutStartMs = observedSettings["active_workout_start_ms"]?.toLongOrNull() ?: 0L
     val manualRecoveryInput = com.ironlog.app.domain.intelligence.RecoveryCheckInCodec.decode(observedSettings["manual_recovery_input"], nowEpochMs)
     val painFlags = painRegions.filter { observedSettings["pain_flag_$it"] == "true" }.toSet()
-    LaunchedEffect(state.history, state.settings, activeWorkoutDayName, manualRecoveryInput, painFlags, nowEpochMs) {
+    LaunchedEffect(state.history, state.settings.weeklyGoalDays) {
         gamificationVm.refreshFromHistory(state.history, state.settings.weeklyGoalDays)
+    }
+    LaunchedEffect(nowEpochMs) {
+        gamificationVm.refreshForClock(nowEpochMs)
     }
 
     val streak = gamState.dailyStreakDays
-    val recentSessions = remember(state.history, nowEpochMs) {
-        val now = Instant.ofEpochMilli(nowEpochMs)
-        state.history.count { com.ironlog.app.domain.gamification.CreditedProof.qualifies(it, now) &&
-            com.ironlog.app.domain.gamification.parseHistoryInstant(it.date)?.isBefore(now.minusSeconds(30L * 86400)) == false }
+    // CLAUDE-PHONE-001: the stats row counts and averages the SAME 30-day qualifying set; 0 means "--".
+    val recentWindow = remember(state.history, nowEpochMs) {
+        homeRecentQualifyingSessions(state.history, Instant.ofEpochMilli(nowEpochMs))
     }
-    val avgDurationMin = remember(state.history) {
-        if (state.history.isEmpty()) 0
-        else (state.history.take(10).sumOf { it.duration }.toDouble() / state.history.take(10).size / 60.0).roundToInt().coerceAtLeast(1)
-    }
+    val recentSessions = recentWindow.size
+    val avgDurationMin = remember(recentWindow) { homeAverageMinutes(recentWindow) }
     val weeklyGoalDays = state.settings.weeklyGoalDays.coerceIn(1, 7)
     val trainingDayStatus = remember(state.settings.trainingDayIndices, nowEpochMs) {
         val today = Instant.ofEpochMilli(nowEpochMs).atZone(ZoneId.systemDefault()).toLocalDate()
@@ -252,28 +266,37 @@ fun HomeScreen(
         .split(" ")
         .joinToString(" ") { it.replaceFirstChar { ch -> ch.titlecase() } }
 
-    val readiness = remember(state.history, painFlags, nowEpochMs) {
-        RecoveryReadinessEngine.readinessByRegion(state.history, painFlags, nowEpochMs)
+    val recoveryCardio = remember { com.ironlog.app.data.repository.recoveryCardioSessions() }
+        .collectAsStateWithLifecycle(initialValue = null).value
+    val recoveryHistory = state.history.takeIf { state.initialized }
+    val recoveryCalibration = remember(recoveryHistory) {
+        lazy { ReadinessCalibrationEngine.halfLifeMultipliers(recoveryHistory.orEmpty()) }
     }
-
-    // Fatigue-based workout suggestion — reorder plan days so the freshest is first
-    val suggestionEngine = remember { WorkoutSuggestionEngine() }
-    val orderedPlanDays = remember(planDays, readiness) {
-        if (planDays.size <= 1) planDays
-        else {
-            val dayExerciseNames = planDays.map { day -> day.exercises.map { it.name } }
-            val bestIdx = suggestionEngine.suggestDayIndex(readiness, dayExerciseNames)
-            val recommended = planDays[bestIdx]
-            listOf(recommended) + planDays.filterIndexed { i, _ -> i != bestIdx }
+    // Keep the last complete result while a refresh runs so an available recommendation stays in place.
+    val recoverySnapshot by produceState<RecoverySnapshot?>(null, recoveryHistory, painFlags, recoveryCardio, nowEpochMs) {
+        if (recoveryHistory == null || recoveryCardio == null) return@produceState
+        value = withContext(Dispatchers.Default) {
+            RecoveryReadinessEngine.snapshot(recoveryHistory, painFlags, nowEpochMs = nowEpochMs,
+                cardioSessions = recoveryCardio, halfLifeMultipliers = recoveryCalibration.value)
         }
     }
-    val recommendedDayId: String? = orderedPlanDays.firstOrNull()?.id
-    val dailyProofAction = remember(
+    val loadedReadiness = recoverySnapshot?.readiness
+    val readiness = loadedReadiness.orEmpty()
+
+    val suggestionEngine = remember { WorkoutSuggestionEngine() }
+    val orderedPlanDays = remember(planDays, loadedReadiness) {
+        homePlanDaysByRecovery(planDays, loadedReadiness, suggestionEngine)
+    }
+    val recommendationPending = orderedPlanDays == null
+    val recommendedDay = orderedPlanDays?.firstOrNull()
+    val recommendedDayId: String? = recommendedDay?.id
+    val dailyProofAction = remember<(() -> Unit)?>(
         gamState.dailyProofPrimaryRoute,
         activePlan?.id,
         recommendedDayId,
-        planDays,
+        recommendationPending,
     ) {
+        if (recommendationPending && gamState.dailyProofPrimaryRoute == "Home") return@remember null
         {
             when (gamState.dailyProofPrimaryRoute) {
                 "ActiveWorkout" -> onResumeWorkout()
@@ -281,9 +304,8 @@ fun HomeScreen(
                 "statusWindow" -> onOpenStatusWindow()
                 "ProgramPicker" -> onOpenProgramPicker()
                 "Home" -> {
-                    val targetDayId = recommendedDayId ?: planDays.firstOrNull()?.id.orEmpty()
-                    if (activePlan != null && targetDayId.isNotBlank()) {
-                        onStartWorkout(activePlan.id, targetDayId)
+                    if (activePlan != null && !recommendedDayId.isNullOrBlank()) {
+                        onStartWorkout(activePlan.id, recommendedDayId)
                     } else {
                         onOpenProgramPicker()
                     }
@@ -292,37 +314,37 @@ fun HomeScreen(
             }
         }
     }
-    val recoveryBlurb: String? = remember(readiness, orderedPlanDays, painFlags, trainingDayStatus) {
+    val recoveryNotice = remember(readiness, recommendedDay, painFlags, trainingDayStatus, planDays.size) {
         when {
-            painFlags.isNotEmpty() -> "Pain flagged: review Recovery before choosing your session."
+            painFlags.isNotEmpty() -> com.ironlog.app.domain.intelligence.WorkoutRecoveryRecommendation(
+                "Pain flagged: review Recovery before choosing your session.",
+                "Pain flagged: review Recovery before choosing your session.")
             !trainingDayStatus.isTrainingDay -> {
                 val nextDay = trainingDayStatus.nextTrainingDate.format(DateTimeFormatter.ofPattern("EEEE"))
-                "Today is outside your protected training rhythm. Next protected day: $nextDay. You can still train if recovery supports it."
+                val message = "Rest day in your schedule · next planned day: $nextDay."
+                com.ironlog.app.domain.intelligence.WorkoutRecoveryRecommendation(message, message)
             }
-            else -> orderedPlanDays.firstOrNull()?.let { day ->
+            else -> recommendedDay?.let { day ->
                 if (planDays.size > 1) {
-                    suggestionEngine.recommendationBlurb(readiness, day.name, day.exercises.map { it.name })
+                    suggestionEngine.recommendation(readiness, day.name, day.exercises.map { it.name })
                 } else null
             }
         }
     }
 
-    val intelligenceSnapshot = remember(
-        state.history,
-        state.settings.goalMode,
-        state.settings.weeklyGoalDays,
-        state.prResetAtEpochMs,
-        nowEpochMs,
-    ) {
-        TrainingIntelligenceEngine.build(
-            history = state.history,
-            profile = TrainingIntelligenceProfile(
-                goalMode = state.settings.goalMode,
-                weeklyGoalDays = state.settings.weeklyGoalDays,
-            ),
-            clock = java.time.Clock.fixed(Instant.ofEpochMilli(nowEpochMs), ZoneId.systemDefault()),
-            prResetAt = state.prResetAtEpochMs?.let(Instant::ofEpochMilli),
-        )
+    // Only the two AI cards need the PR trend. Keep it across scrolls, but never scan
+    // history for this on the built-in path or before one of those cards is composed.
+    val prTrend by remember(state.history, state.prResetAtEpochMs, nowEpochMs) {
+        val history = state.history
+        val reset = state.prResetAtEpochMs
+        val at = nowEpochMs
+        lazy(LazyThreadSafetyMode.NONE) {
+            TrainingIntelligenceEngine.prTrend(
+                history = history,
+                clock = java.time.Clock.fixed(Instant.ofEpochMilli(at), ZoneId.systemDefault()),
+                prResetAt = reset?.let(Instant::ofEpochMilli),
+            )
+        }
     }
 
     // Step 7: thisWeekSets/thisWeekVolumeKg/totalSessions/unlockedMilestones removed (cards moved to StatsScreen)
@@ -333,27 +355,58 @@ fun HomeScreen(
         verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(16.dp),
     ) {
         item {
-            // FIXED: 8 — date eyebrow + context-aware subtitle
-            Text(
-                LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMM d")).uppercase(),
-                color = c.muted,
-                fontSize = IronLogType.eyebrow.fontSize.sp,
-                fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
-                letterSpacing = IronLogType.eyebrow.letterSpacing.sp,
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = appSpacedBy(12.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = appSpacedBy(2.dp)) {
+                    Text(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMM d")),
+                        color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                    Text(state.settings.userName.ifBlank { "Athlete" }, color = c.text,
+                        fontWeight = FontWeight.Bold, fontSize = IronLogType.title.fontSize.sp,
+                        lineHeight = 28.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(streakContextSubtitle(streak, state.history.firstOrNull()?.date),
+                        color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
+                }
+                AsyncImage(model = ForgeFoxExpression.fromId(gamState.foxExpressionId).drawableRes,
+                    contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.size(64.dp))
+            }
+        }
+        item {
+            val liveValues by remember(homeSettingsRepo) {
+                homeSettingsRepo.observeStrings(com.ironlog.app.services.ACTIVE_WORKOUT_LIVE_KEYS)
+            }.collectAsStateWithLifecycle(initialValue = emptyMap())
+            val workoutLive = remember(liveValues) { com.ironlog.app.services.activeWorkoutLive(liveValues) }
+            val cardMotionAllowed = com.ironlog.app.ui.components.rememberWorkoutMotionAllowed(
+                balancedRendering = com.ironlog.app.ui.screens.settings.renderingEffectiveMode(state.settings.performanceMode) == "balanced",
             )
-            Text(
-                streakContextSubtitle(streak, state.history.firstOrNull()?.date),
-                color = c.muted,
-                fontSize = IronLogType.body.fontSize.sp,
-            )
-            Text(
-                state.settings.userName.ifBlank { "Athlete" },
-                color = c.accent,
-                fontWeight = FontWeight(IronLogType.display.fontWeight),
-                fontSize = IronLogType.display.fontSize.sp,
-                lineHeight = IronLogType.display.lineHeight.sp,
+            StartWorkoutCard(
+                goalModeLabel = goalModeLabel,
+                activePlanName = activePlan?.name.orEmpty(),
+                // Day card shows only a genuine estimate for this plan day (its own logged sessions), else nothing.
+                avgDurationMin = remember(state.history, recommendedDayId) { homePlanDayAverageMinutes(state.history, recommendedDayId) },
+                planDays = orderedPlanDays ?: planDays,
+                recommendedDayId = recommendedDayId,
+                recommendationPending = recommendationPending,
+                recoveryBlurb = recoveryNotice?.explanation,
+                recoverySummary = recoveryNotice?.headline,
+                history = state.history,
+                pbKeys = state.pb.keys,
+                onClick = {
+                    if (activePlan != null && recommendedDay != null) onStartWorkout(activePlan.id, recommendedDay.id)
+                    else if (!recommendationPending) onStartEmptyWorkout()
+                },
+                onStartDay = { dayId -> activePlan?.let { onStartWorkout(it.id, dayId) } },
+                onStartEmptyWorkout = onStartEmptyWorkout,
+                onBrowsePrograms = onOpenProgramPicker,
+                activeWorkoutId = activeWorkoutId,
+                activeWorkoutDayName = activeWorkoutDayName,
+                activeWorkoutStartMs = activeWorkoutStartMs,
+                onResumeWorkout = onResumeWorkout,
+                onDiscardWorkout = onDiscardWorkout,
+                live = workoutLive,
+                motionAllowed = cardMotionAllowed,
             )
         }
+        item { com.ironlog.app.ui.screens.cardio.CardioHomeEntry(onOpenCardio, onResumeWorkout) }
         // Task 10 — compact XP / rank bar
         item {
             DailyProofCard(
@@ -362,35 +415,19 @@ fun HomeScreen(
                 onOpenLedger = onOpenStatusWindow,
             )
         }
-        if (activePlan != null) {
-            item {
-                StartWorkoutCard(
-                    goalModeLabel = goalModeLabel,
-                    activePlanName = activePlan.name,
-                    avgDurationMin = avgDurationMin,
-                    planDays = orderedPlanDays,
-                    recommendedDayId = recommendedDayId,
-                    recoveryBlurb = recoveryBlurb,
-                    history = state.history,
-                    pbKeys = state.pb.keys,
-                    onClick = { onStartWorkout(activePlan.id, orderedPlanDays.firstOrNull()?.id.orEmpty()) },
-                    onStartDay = { dayId -> onStartWorkout(activePlan.id, dayId) },
-                    onStartEmptyWorkout = onStartEmptyWorkout,
-                    activeWorkoutDayName = activeWorkoutDayName,
-                    activeWorkoutStartMs = activeWorkoutStartMs,
-                    onResumeWorkout = onResumeWorkout,
-                    onDiscardWorkout = onDiscardWorkout,
-                )
-            }
-        }
-        item { HomeStatsRow(sessions = recentSessions, streak = streak, avgDurationMin = avgDurationMin) }
+        // Recovery card — full width so the body map isn't squished
         item {
-            WeeklyGoalCard(
-                sessions = thisWeekSessions,
-                goalDays = weeklyGoalDays,
-                goalStreak = goalStreak,
+            RecoveryHeatmapCard(
+                groupReadiness = readiness,
+                bodyReadiness = recoverySnapshot?.bodyReadiness.orEmpty(),
+                manualRecoveryInput = manualRecoveryInput,
+                painFlags = painFlags,
+                nowEpochMs = nowEpochMs,
+                onTapExpand = onOpenRecovery,
+                onOpenVolumeAnalytics = onOpenVolumeAnalytics,
             )
         }
+        item { HomeStatsRow(sessions = recentSessions, avgDurationMin = avgDurationMin) }
         if (planDays.isNotEmpty()) {
             item {
                 ThisWeekDayChips(
@@ -407,6 +444,8 @@ fun HomeScreen(
                 volumeKg = thisWeekVolumeKg,
                 weightUnit = state.settings.weightUnit,
                 streak = streak,
+                goalDays = weeklyGoalDays,
+                goalStreak = goalStreak,
                 onShare = {
                     ShareService.shareMinimalCardImage(
                         context = context,
@@ -428,14 +467,14 @@ fun HomeScreen(
             val adherencePct = if (weeklyGoalDays > 0) (thisWeekSessions * 100 / weeklyGoalDays).coerceAtMost(100) else 0
             when (state.settings.intelligenceMode) {
                 "gemini_nano" -> ApexEngineCard(
-                    activePlanDay   = activePlan?.days?.firstOrNull(),
+                    activePlanDay   = recommendedDay,
                     history         = state.history,
                     lastWorkoutId   = state.history.firstOrNull()?.id,
                     goalMode        = state.settings.goalMode,
                     sessionsPerWeek = sessionsPerWeek,
                     adherencePct    = adherencePct,
                     weeklyGoalDays  = state.settings.weeklyGoalDays,
-                    prTrend         = intelligenceSnapshot.prTrend,
+                    prTrend         = prTrend,
                     readiness       = readiness,
                     progressionPolicy = progressionInsightPolicy,
                     onSwitchToBuiltin = {
@@ -444,14 +483,14 @@ fun HomeScreen(
                     onOpenTrainingIntelligence = onOpenTrainingIntelligence,
                 )
                 "cloud_ai" -> CloudAiCard(
-                    activePlanDay   = activePlan?.days?.firstOrNull(),
+                    activePlanDay   = recommendedDay,
                     history         = state.history,
                     lastWorkoutId   = state.history.firstOrNull()?.id,
                     goalMode        = state.settings.goalMode,
                     sessionsPerWeek = sessionsPerWeek,
                     adherencePct    = adherencePct,
                     weeklyGoalDays  = state.settings.weeklyGoalDays,
-                    prTrend         = intelligenceSnapshot.prTrend,
+                    prTrend         = prTrend,
                     readiness       = readiness,
                     displayName     = state.settings.cloudAiDisplayName.ifBlank { "Cloud AI" },
                     modelName       = state.settings.cloudAiModelName,
@@ -468,25 +507,17 @@ fun HomeScreen(
                     activePlanName = activePlan?.name,
                     sessionsPerWeek = sessionsPerWeek,
                     adherencePct   = adherencePct,
-                    recommendedDay = activePlan?.days?.firstOrNull(),
+                    recommendedDay = recommendedDay,
                     history        = state.history,
                     weightUnit     = state.settings.weightUnit,
                     progressionPolicies = progressionPolicySnapshot,
+                    nowEpochMs = nowEpochMs,
+                    goalMode = state.settings.goalMode,
+                    bodyweightKg = latestBodyweight,
                     onOpenInsights = onOpenProgramInsights,
                     onOpenTrainingIntelligence = onOpenTrainingIntelligence,
                 )
             }
-        }
-        // Recovery card — full width so the body map isn't squished
-        item {
-            RecoveryHeatmapCard(
-                groupReadiness = readiness,
-                manualRecoveryInput = manualRecoveryInput,
-                painFlags = painFlags,
-                nowEpochMs = nowEpochMs,
-                onTapExpand = onOpenRecovery,
-                onOpenVolumeAnalytics = onOpenVolumeAnalytics,
-            )
         }
         // Body Weight card — compact full-width row
         item {
@@ -505,11 +536,11 @@ fun HomeScreen(
                     Icon(Icons.Outlined.MonitorWeight, null, tint = c.accent, modifier = Modifier.size(20.dp))
                     Column(verticalArrangement = appSpacedBy(1.dp)) {
                         Text(
-                            "BODY WEIGHT",
+                            "Body weight",
                             color = c.muted,
                             fontSize = IronLogType.eyebrow.fontSize.sp,
                             fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
-                            letterSpacing = IronLogType.eyebrow.letterSpacing.sp,
+                            letterSpacing = 0.sp,
                         )
                         val weightText = latestBodyweight?.takeIf { it > 0.0 }
                             ?.let { formatWeightFromKg(it, state.settings.weightUnit) }
@@ -527,11 +558,15 @@ fun HomeScreen(
                     }
                 }
                 weeklyWeightDelta?.let { delta ->
-                    if (kotlin.math.abs(delta) >= 0.05) {
-                        val sign = if (delta >= 0) "+" else ""
+                    if (delta.isFinite() && kotlin.math.abs(delta) >= 0.05) {
+                        val sign = if (delta >= 0) "+" else "−"
                         Text(
                             "$sign${formatWeightFromKg(kotlin.math.abs(delta), state.settings.weightUnit)} wk",
-                            color = if (delta <= 0) c.success else c.warning,
+                            color = when (homeWeightTrend(latestBodyweight, delta, goalWeight)) {
+                                HomeWeightTrend.TOWARD_GOAL -> c.success
+                                HomeWeightTrend.AWAY_FROM_GOAL -> c.warning
+                                HomeWeightTrend.NEUTRAL -> c.muted
+                            },
                             fontSize = IronLogType.meta.fontSize.sp,
                             fontWeight = FontWeight.Bold,
                         )
@@ -543,12 +578,11 @@ fun HomeScreen(
         item {
             AthleteProfileCard(
                 totalSessions = state.history.size,
-                streak = streak,
                 onOpen = onOpenTrainingIntelligence,
             )
         }
         if (gamState.unlockedBadges.isNotEmpty()) {
-            item { MilestonesCard(unlocked = gamState.unlockedBadges.toSet()) }
+            item { MilestonesCard(unlocked = gamState.unlockedBadges.toSet(), onOpen = onOpenStatusWindow) }
         }
     }
 }
@@ -563,16 +597,16 @@ internal data class DailyProofVisualSpec(
 )
 
 internal fun dailyProofVisualSpec(availableWidthDp: Float): DailyProofVisualSpec = when {
-    availableWidthDp < 340f -> DailyProofVisualSpec(slotWidthDp = 76, slotHeightDp = 104, imageSizeDp = 72)
-    availableWidthDp < 420f -> DailyProofVisualSpec(slotWidthDp = 92, slotHeightDp = 112, imageSizeDp = 88)
-    else -> DailyProofVisualSpec(slotWidthDp = 108, slotHeightDp = 124, imageSizeDp = 104)
+    availableWidthDp < 340f -> DailyProofVisualSpec(slotWidthDp = 72, slotHeightDp = 88, imageSizeDp = 64)
+    availableWidthDp < 420f -> DailyProofVisualSpec(slotWidthDp = 80, slotHeightDp = 96, imageSizeDp = 72)
+    else -> DailyProofVisualSpec(slotWidthDp = 88, slotHeightDp = 104, imageSizeDp = 80)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DailyProofCard(
+internal fun DailyProofCard(
     gamState: com.ironlog.app.ui.viewmodel.GamificationUiState,
-    onPrimaryAction: () -> Unit,
+    onPrimaryAction: (() -> Unit)?,
     onOpenLedger: () -> Unit,
 ) {
     val c = useTheme()
@@ -591,16 +625,18 @@ private fun DailyProofCard(
                     Modifier.weight(1f).padding(end = 8.dp),
                     verticalArrangement = appSpacedBy(4.dp),
                 ) {
-                    Text("DAILY PROOF", color = c.muted, fontSize = 12.sp, letterSpacing = 1.5.sp)
-                    Text(gamState.dailyProofHeadline, color = c.text, fontSize = IronLogType.section.fontSize.sp, fontWeight = FontWeight.Bold)
-                    Text(gamState.dailyProofDetail, color = c.subtext, fontSize = 12.sp)
+                    Text("Daily proof", color = c.muted, fontSize = 12.sp, letterSpacing = 0.sp)
+                    Text(gamState.dailyProofHeadline, color = c.text, fontSize = 16.sp, lineHeight = 22.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(gamState.dailyProofDetail, color = c.subtext, fontSize = 13.sp, lineHeight = 18.sp,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis)
                 }
                 Box(
                     Modifier.width(visualSpec.slotWidthDp.dp).height(visualSpec.slotHeightDp.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Image(
-                        painterResource(ForgeFoxExpression.fromId(gamState.foxExpressionId).drawableRes),
+                    AsyncImage(
+                        model = ForgeFoxExpression.fromId(gamState.foxExpressionId).drawableRes,
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.size(visualSpec.imageSizeDp.dp),
@@ -624,7 +660,8 @@ private fun DailyProofCard(
             }
         }
         if (showDailyProofAction(gamState.dailyProofStatus)) {
-            Button(onClick = onPrimaryAction, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Button(enabled = onPrimaryAction != null, onClick = { onPrimaryAction?.invoke() },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text(gamState.dailyProofPrimaryActionLabel)
             }
         }
@@ -642,11 +679,11 @@ private fun ThisWeekDayChips(
 
     Column(verticalArrangement = appSpacedBy(8.dp)) {
         Text(
-            "THIS WEEK",
+            "This week",
             color = c.muted,
             fontSize = IronLogType.eyebrow.fontSize.sp,
             fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
-            letterSpacing = IronLogType.eyebrow.letterSpacing.sp,
+            letterSpacing = 0.sp,
         )
         LazyRow(horizontalArrangement = appSpacedBy(8.dp)) {
             lazyItems(planDays) { day ->
@@ -687,69 +724,17 @@ private fun timeGreeting(): String {
 
 // FIXED: 8 — context-aware subtitle based on streak/recency
 private fun streakContextSubtitle(streak: Int, lastWorkoutDate: String?): String {
-    if (streak >= 30) return "🔥 $streak day streak — legendary!"
-    if (streak >= 14) return "🔥 $streak day streak — unstoppable!"
-    if (streak >= 7)  return "🔥 $streak day streak — keep it going!"
-    if (streak >= 3)  return "💪 $streak days strong — don't stop now!"
-    val lastDate = lastWorkoutDate?.let { parseHistoryLocalDate(it) } ?: return timeGreeting()
-    val days = ChronoUnit.DAYS.between(lastDate, LocalDate.now()).toInt()
+    if (streak >= 3) return "$streak-day training streak"
+    val iso = lastWorkoutDate?.substringBefore('T') ?: return timeGreeting()
+    val days = runCatching {
+        ChronoUnit.DAYS.between(LocalDate.parse(iso), LocalDate.now()).toInt()
+    }.getOrDefault(-1)
     return when (days) {
-        0    -> "You trained today — amazing!"
+        0    -> "Training recorded today"
         1    -> "Pick up where you left off"
         in 2..3 -> "$days days since last workout"
-        in 4..7 -> "A week away — come back strong"
+        in 4..7 -> "$days days since your last workout"
         else -> timeGreeting()
-    }
-}
-
-@Composable
-private fun WeeklyGoalCard(sessions: Int, goalDays: Int, goalStreak: Int) {
-    val c = useTheme()
-    val progress = (sessions.toFloat() / goalDays.toFloat()).coerceIn(0f, 1f)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(IronLogRadius.lg.dp))
-            .background(c.card)
-            .border(1.dp, c.cardBorder, RoundedCornerShape(IronLogRadius.lg.dp))
-            .appPadding(14.dp),
-        verticalArrangement = appSpacedBy(10.dp),
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Weekly Goal", color = c.text, fontWeight = FontWeight(IronLogType.section.fontWeight), fontSize = IronLogType.section.fontSize.sp)
-            Text(
-                "$sessions / $goalDays",
-                color = if (progress >= 1f) c.success else c.accent,
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = IronLogType.body.fontSize.sp,
-            )
-        }
-        // Progress track
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(10.dp)
-                .clip(RoundedCornerShape(IronLogRadius.full.dp))
-                .background(c.faint),
-        ) {
-            Box(
-                Modifier
-                    .fillMaxWidth(progress)
-                    .fillMaxHeight()
-                    .background(
-                        brush = androidx.compose.ui.graphics.Brush.horizontalGradient(
-                            colors = listOf(c.accent, c.accent.copy(alpha = 0.7f)),
-                        ),
-                    ),
-            )
-        }
-        Row(horizontalArrangement = appSpacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Goal streak: ${goalStreak} week${if (goalStreak == 1) "" else "s"}",
-                color = c.muted,
-                fontSize = IronLogType.meta.fontSize.sp,
-            )
-        }
     }
 }
 
@@ -774,7 +759,31 @@ private fun ActiveWorkoutTimerText(startMs: Long, c: IronLogThemeTokens) {
         if (h > 0) "$h:${(m % 60).toString().padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}"
         else "${m.toString().padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}"
     }
-    Text(timerText, color = c.accent, fontWeight = FontWeight.Black, fontSize = IronLogType.body.fontSize.sp)
+    Text(timerText, color = c.accent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.body.fontSize.sp)
+}
+
+internal fun homePlanDaysByRecovery(
+    planDays: List<UiPlanDay>,
+    readiness: Map<String, Double>?,
+    suggestionEngine: WorkoutSuggestionEngine,
+): List<UiPlanDay>? {
+    if (planDays.size <= 1) return planDays
+    if (readiness == null) return null
+    val bestIndex = suggestionEngine.suggestDayIndex(readiness, planDays.map { day -> day.exercises.map { it.name } })
+    return listOf(planDays[bestIndex]) + planDays.filterIndexed { index, _ -> index != bestIndex }
+}
+
+internal fun homeWorkoutHeading(
+    activeWorkoutId: String?,
+    activeWorkoutDayName: String?,
+    planDays: List<UiPlanDay>,
+    recommendedDayId: String?,
+    recommendationPending: Boolean = false,
+): String = when {
+    !activeWorkoutId.isNullOrBlank() -> activeWorkoutDayName?.takeIf(String::isNotBlank) ?: "Workout in progress"
+    recommendationPending -> "Your strength session"
+    else -> (planDays.firstOrNull { it.id == recommendedDayId } ?: planDays.firstOrNull())
+        ?.name?.takeIf(String::isNotBlank) ?: "Your strength session"
 }
 
 @Composable
@@ -790,25 +799,73 @@ internal fun StartWorkoutCard(
     onClick: () -> Unit = {},
     onStartDay: (dayId: String) -> Unit = {},
     onStartEmptyWorkout: () -> Unit = {},
+    onBrowsePrograms: () -> Unit = {},
+    activeWorkoutId: String? = null,
     activeWorkoutDayName: String? = null,
     activeWorkoutStartMs: Long = 0L,
     onResumeWorkout: () -> Unit = {},
     onDiscardWorkout: () -> Unit = {},
+    recoverySummary: String? = null,
+    live: com.ironlog.app.services.ActiveWorkoutLive = com.ironlog.app.services.ActiveWorkoutLive(),
+    motionAllowed: Boolean = false,
+    recommendationPending: Boolean = false,
 ) {
     val c = useTheme()
-    // A workout is active as soon as its day name is persisted — elapsed may still be 0 if no
-    // sets have been logged yet (timer only starts on first set).
-    val isWorkoutActive = !activeWorkoutDayName.isNullOrBlank()
+    // The persisted identity survives empty/freestyle sessions with no day label or timer yet.
+    val isWorkoutActive = !activeWorkoutId.isNullOrBlank()
+    val recommendedDay = if (recommendationPending) null else planDays.firstOrNull { it.id == recommendedDayId } ?: planDays.firstOrNull()
+    val primaryEnabled = isWorkoutActive || !recommendationPending
+    var showOtherDays by rememberSaveable(activePlanName) { mutableStateOf(false) }
+    val effects by WorkoutIslandPrefs.settings(androidx.compose.ui.platform.LocalContext.current).collectAsStateWithLifecycle()
+    val visible = com.ironlog.app.navigation.LocalTabPageIsCurrent.current
+    val motionAllowed = motionAllowed && visible
+    val pressAllowed = motionAllowed && (if (isWorkoutActive) WorkoutEffect.ACTIVE_PRESS else WorkoutEffect.IDLE_PRESS) in effects.motion
+    val morphAllowed = motionAllowed && WorkoutEffect.ACTIVE_TRANSITION in effects.motion
+    val shine = (if (isWorkoutActive) WorkoutEffect.ACTIVE_SHINE else WorkoutEffect.IDLE_SHINE) in effects.motion
+    val border = WorkoutEffect.ACTIVE_BORDER in effects.motion
+    val pulse = WorkoutEffect.ACTIVE_PULSE in effects.motion
+    val fill = WorkoutEffect.ACTIVE_FILL in effects.motion
+    val tilt = com.ironlog.app.ui.components.rememberTiltSource(
+        enabled = motionAllowed && shine &&
+            com.ironlog.app.ui.theme.LocalCardShineEnabled.current,
+    )
+    val perimeter = rememberHomeCardPerimeter(live, motionAllowed, border, pulse)
+    val cardShape = RoundedCornerShape(IronLogRadius.xl.dp)
+    val primaryPress = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val iconPress = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(IronLogRadius.xl.dp))
+            .pressDepth(primaryPress, pressAllowed, pressedScale = 0.99f)
+            .clip(cardShape)
             .background(c.card)
-            .animatedCardShine(c.accent)
-            .border(1.dp, c.accent.copy(alpha = 0.35f), RoundedCornerShape(IronLogRadius.xl.dp)),
+            .then(if (shine) Modifier.workoutCardShine(c.accent, tilt, motionAllowed, idle = !isWorkoutActive) else Modifier)
+            .then(if (!isWorkoutActive && motionAllowed && WorkoutEffect.IDLE_GLINT in effects.motion) {
+                Modifier.workoutTouchGlint(primaryPress, iconPress, c.accent)
+            } else Modifier)
+            .then(if (isWorkoutActive && fill) Modifier.workoutProgressFill(c.accent) { perimeter.progress.value }
+                else Modifier)
+            .then(
+                if (isWorkoutActive && (border || pulse)) {
+                    // One perimeter, two meanings: planned-set progress, or the rest draining (CLAUDE motion pass).
+                    Modifier.workoutPerimeter(
+                        fraction = { perimeter.fraction() },
+                        color = if (perimeter.resting) c.success else c.accent,
+                        trackColor = c.accent.copy(alpha = 0.18f),
+                        cornerRadius = IronLogRadius.xl.dp,
+                        cue = { if (motionAllowed) perimeter.cue.value else 0f },
+                        ripple = { if (motionAllowed && pulse) perimeter.ripple.value else 0f },
+                        showLine = border,
+                    )
+                } else {
+                    Modifier.border(1.dp, c.accent.copy(alpha = 0.35f), cardShape)
+                },
+            ),
     ) {
         Column(
-            Modifier.appPadding(16.dp),
+            Modifier
+                .then(if (morphAllowed) Modifier.animateContentSize(androidx.compose.animation.core.spring(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow)) else Modifier)
+                .appPadding(16.dp),
             verticalArrangement = appSpacedBy(12.dp),
         ) {
             // One header/action row; no empty row between the eyebrow and plan name.
@@ -817,36 +874,52 @@ internal fun StartWorkoutCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    if (isWorkoutActive) "IN PROGRESS" else "TODAY'S WORKOUT",
-                    color = c.accent,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.sp,
+                androidx.compose.animation.AnimatedContent(
+                    targetState = isWorkoutActive,
+                    transitionSpec = { homeCardStateTransition(morphAllowed) },
                     modifier = Modifier.weight(1f),
-                )
+                    label = "cardEyebrow",
+                ) { active ->
+                    Text(
+                        if (active) "Active workout" else "Today's workout",
+                        color = c.subtext,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.sp,
+                    )
+                }
                 Box(
                     Modifier
+                        .pressDepth(iconPress, pressAllowed, pressedScale = 0.9f)
                         .size(48.dp)
                         .clip(CircleShape)
                         .background(c.accent.copy(alpha = 0.12f))
                         .border(1.dp, c.accent.copy(alpha = 0.20f), CircleShape)
-                        .clickable { if (isWorkoutActive) onResumeWorkout() else onClick() },
+                        .clickable(enabled = primaryEnabled, interactionSource = iconPress, indication = androidx.compose.material3.ripple()) {
+                            if (isWorkoutActive) onResumeWorkout() else onClick()
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(
-                        if (isWorkoutActive) Icons.Outlined.Loop else Icons.Outlined.PlayArrow,
-                        contentDescription = if (isWorkoutActive) "Resume workout" else "Start workout",
-                        tint = c.accent,
-                        modifier = Modifier.size(22.dp),
-                    )
+                    // Start transition: the play glyph morphs (scale + fade) into the active indicator.
+                    androidx.compose.animation.AnimatedContent(
+                        targetState = isWorkoutActive,
+                        transitionSpec = { homeCardIconMorph(morphAllowed) },
+                        label = "cardIconMorph",
+                    ) { active ->
+                        Icon(
+                            if (active) Icons.Outlined.Loop else Icons.Outlined.PlayArrow,
+                            contentDescription = if (active) "Resume workout" else "Start workout",
+                            tint = if (primaryEnabled) c.accent else c.muted,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
                 }
             }
 
             // Plan / workout name + badges row
             Column(verticalArrangement = appSpacedBy(6.dp)) {
                 Text(
-                    if (isWorkoutActive) (activeWorkoutDayName ?: "Workout") else activePlanName.ifBlank { "Start Workout" },
+                    homeWorkoutHeading(activeWorkoutId, activeWorkoutDayName, planDays, recommendedDayId, recommendationPending),
                     color = c.text,
                     fontWeight = FontWeight(IronLogType.display.fontWeight),
                     fontSize = 24.sp,
@@ -855,9 +928,13 @@ internal fun StartWorkoutCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Row(
+                if (!isWorkoutActive && activePlanName.isNotBlank()) {
+                    Text(activePlanName, color = c.subtext, fontSize = IronLogType.body.fontSize.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                FlowRow(
                     horizontalArrangement = appSpacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = appSpacedBy(6.dp),
                 ) {
                     if (isWorkoutActive) {
                         Box(
@@ -867,9 +944,18 @@ internal fun StartWorkoutCard(
                                 .appPadding(horizontal = 8.dp, vertical = 3.dp),
                         ) {
                             // FIXED: 1
-                            Text("● IN PROGRESS", color = c.success, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = IronLogType.micro.letterSpacing.sp)
+                            Text("In progress", color = c.success, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
                         }
                         ActiveWorkoutTimerText(activeWorkoutStartMs, c)
+                        // Numeric twin of the draining perimeter, so the line is never the only rest signal.
+                        (perimeter.restText ?: perimeter.restPausedText)?.let { rest ->
+                            Text(rest, color = if (perimeter.resting) c.success else c.subtext,
+                                fontWeight = FontWeight.Bold, fontSize = IronLogType.meta.fontSize.sp)
+                        }
+                        if (live.progress.planned > 0) {
+                            Text("${live.progress.done}/${live.progress.planned} sets", color = c.subtext,
+                                fontSize = IronLogType.meta.fontSize.sp)
+                        }
                     } else {
                         Box(
                             Modifier
@@ -879,8 +965,10 @@ internal fun StartWorkoutCard(
                         ) {
                             Text(goalModeLabel, color = c.accent, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
                         }
-                        if (planDays.isNotEmpty()) {
-                            Text("${planDays.size} days" + if (avgDurationMin > 0) " · avg ${avgDurationMin}m" else "", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
+                        if (recommendationPending) {
+                            Text("Checking recovery…", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
+                        } else if (recommendedDay != null) {
+                            Text("${recommendedDay.exercises.size} exercises" + if (avgDurationMin > 0) " · avg ${avgDurationMin}m" else "", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
                         }
                     }
                 }
@@ -890,40 +978,69 @@ internal fun StartWorkoutCard(
                 // Resume CTA
                 Box(
                     Modifier
+                        .pressDepth(primaryPress, pressAllowed)
                         .fillMaxWidth()
+                        .heightIn(min = 52.dp)
                         .clip(RoundedCornerShape(IronLogRadius.md.dp))
                         .background(c.accent)
-                        .clickable(onClick = onResumeWorkout)
+                        .clickable(interactionSource = primaryPress, indication = androidx.compose.material3.ripple(), onClick = onResumeWorkout)
                         .padding(vertical = 13.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("RESUME WORKOUT", color = c.textOnAccent, fontWeight = FontWeight.ExtraBold, fontSize = IronLogType.button.fontSize.sp, letterSpacing = IronLogType.button.letterSpacing.sp)
+                    Text("Resume workout", color = c.textOnAccent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.button.fontSize.sp, letterSpacing = 0.sp)
                 }
                 // Discard stale workout — clears stuck state after a crash
                 Box(
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(IronLogRadius.sm.dp))
                         .border(1.dp, c.danger.copy(alpha = 0.30f), RoundedCornerShape(IronLogRadius.sm.dp))
                         .clickable(onClick = onDiscardWorkout)
                         .padding(vertical = 9.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("DISCARD WORKOUT", color = c.danger.copy(alpha = 0.75f), fontWeight = FontWeight.Bold, fontSize = IronLogType.micro.fontSize.sp, letterSpacing = IronLogType.button.letterSpacing.sp)
+                    Text("Discard workout", color = c.danger, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.micro.fontSize.sp, letterSpacing = 0.sp)
                 }
             } else if (planDays.isNotEmpty()) {
+                // Recovery blurb — shown when engine has a recommendation
+                if (recoveryBlurb != null) {
+                    HomeRecoveryNotice(recoverySummary, recoveryBlurb)
+                }
+
+                Button(
+                    enabled = !recommendationPending,
+                    onClick = onClick,
+                    interactionSource = primaryPress,
+                    modifier = Modifier.pressDepth(primaryPress, pressAllowed).fillMaxWidth().heightIn(min = 52.dp),
+                    shape = RoundedCornerShape(IronLogRadius.md.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.textOnAccent),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Text("Start workout", fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.AutoMirrored.Outlined.ArrowForward, contentDescription = null, modifier = Modifier.size(20.dp))
+                }
+                if (planDays.size > 1) {
+                    TextButton(onClick = { showOtherDays = !showOtherDays },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .semantics { stateDescription = if (showOtherDays) "Expanded" else "Collapsed" }) {
+                        Text(if (showOtherDays) "Hide other days" else "Start another day · ${planDays.size} days", color = c.subtext)
+                    }
+                }
+                InlineDisclosure(expanded = showOtherDays && planDays.size > 1) {
                 LazyRow(
                     horizontalArrangement = appSpacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    lazyItems(planDays) { day ->
+                    lazyItems(planDays, key = { it.id }) { day ->
                         val isRecommended = day.id == recommendedDayId
                         val borderColor = if (isRecommended) c.accent else c.cardBorder
                         val cardBg = if (isRecommended) c.accent.copy(alpha = 0.14f) else c.surface
 
                         Box(
                             Modifier
-                                .width(116.dp)
+                                .width(146.dp)
                                 .heightIn(min = 64.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(cardBg)
@@ -944,7 +1061,7 @@ internal fun StartWorkoutCard(
                                     fontSize = 13.sp,
                                     lineHeight = 18.sp,
                                     letterSpacing = 0.5.sp,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
@@ -960,20 +1077,12 @@ internal fun StartWorkoutCard(
                         }
                     }
                 }
-                // Recovery blurb — shown when engine has a recommendation
-                if (recoveryBlurb != null) {
-                    Text(
-                        text = recoveryBlurb,
-                        color = c.muted,
-                        fontSize = IronLogType.meta.fontSize.sp,
-                        modifier = Modifier.appPadding(horizontal = 2.dp),
-                    )
                 }
-
                 // Quick-start without plan
                 Box(
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .clip(RoundedCornerShape(IronLogRadius.sm.dp))
                         .border(1.dp, c.accent.copy(alpha = 0.13f), RoundedCornerShape(IronLogRadius.sm.dp))
                         .clickable(onClick = onStartEmptyWorkout)
@@ -983,21 +1092,25 @@ internal fun StartWorkoutCard(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = appSpacedBy(5.dp)) {
                         Icon(Icons.Outlined.Add, null, tint = c.muted, modifier = Modifier.size(12.dp))
                         // FIXED: 1
-                        Text("START WITHOUT PLAN", color = c.muted, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = IronLogType.micro.letterSpacing.sp)
+                        Text("Start without a plan", color = c.muted, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
                     }
                 }
             } else {
                 Box(
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 52.dp)
                         .clip(RoundedCornerShape(IronLogRadius.md.dp))
                         .background(c.accent)
-                        .clickable(onClick = onClick)
+                        .clickable(onClick = onStartEmptyWorkout)
                         .padding(vertical = 13.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     // FIXED: 1
-                    Text("START WORKOUT", color = c.textOnAccent, fontWeight = FontWeight.ExtraBold, fontSize = IronLogType.button.fontSize.sp, letterSpacing = IronLogType.button.letterSpacing.sp)
+                    Text("Start empty workout", color = c.textOnAccent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.button.fontSize.sp, letterSpacing = 0.sp)
+                }
+                TextButton(onClick = onBrowsePrograms, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                    Text("Browse programs", color = c.text, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
                 }
             }
         }
@@ -1005,7 +1118,7 @@ internal fun StartWorkoutCard(
 }
 
 @Composable
-private fun HomeStatsRow(sessions: Int, streak: Int, avgDurationMin: Int) {
+private fun HomeStatsRow(sessions: Int, avgDurationMin: Int) {
     val c = useTheme()
     Row(
         Modifier
@@ -1017,11 +1130,9 @@ private fun HomeStatsRow(sessions: Int, streak: Int, avgDurationMin: Int) {
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        HomeStatMetric(sessions.toString(), "Sessions")
+        HomeStatMetric(sessions.toString(), "Sessions · 30 days")
         Box(Modifier.width(1.dp).height(36.dp).background(c.faint))
-        HomeStatMetric(streak.toString(), "Streak")
-        Box(Modifier.width(1.dp).height(36.dp).background(c.faint))
-        HomeStatMetric(if (avgDurationMin > 0) "${avgDurationMin}m" else "--", "Avg Min")
+        HomeStatMetric(if (avgDurationMin > 0) "${avgDurationMin}m" else "--", "Avg min · 30 days")
     }
 }
 
@@ -1029,15 +1140,6 @@ private fun HomeStatsRow(sessions: Int, streak: Int, avgDurationMin: Int) {
 private fun HomeStatMetric(value: String, label: String) {
     val c = useTheme()
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        if (label == "Streak") {
-            Icon(
-                Icons.Outlined.LocalFireDepartment,
-                contentDescription = null,
-                tint = c.accent,
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(Modifier.height(appGapDp(2.dp)))
-        }
         Text(
             value,
             color = c.text,
@@ -1049,37 +1151,8 @@ private fun HomeStatMetric(value: String, label: String) {
             color = c.muted,
             fontSize = IronLogType.eyebrow.fontSize.sp,
             fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
-            letterSpacing = IronLogType.eyebrow.letterSpacing.sp,
+            letterSpacing = 0.sp,
         )
-    }
-}
-
-@Composable
-private fun FullWidthIntelCard(
-    sup: String,
-    accentColor: androidx.compose.ui.graphics.Color? = null,
-    onClick: () -> Unit = {},
-    content: @Composable ColumnScope.() -> Unit
-) {
-    val c = useTheme()
-    val barColor = accentColor ?: c.accent
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(IntrinsicSize.Min)
-            .clip(RoundedCornerShape(IronLogRadius.md.dp))
-            .background(c.card)
-            .border(1.dp, c.cardBorder, RoundedCornerShape(IronLogRadius.md.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Box(Modifier.width(4.dp).fillMaxHeight().background(barColor))
-        Column(
-            Modifier.weight(1f).padding(16.dp),
-            verticalArrangement = appSpacedBy(4.dp),
-        ) {
-            Text(sup, color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = IronLogType.eyebrow.letterSpacing.sp)
-            content()
-        }
     }
 }
 
@@ -1093,6 +1166,9 @@ private fun TrainingIntelligenceCard(
     history: List<HistoryEntry>,
     weightUnit: String,
     progressionPolicies: ProgressionPolicySnapshot,
+    nowEpochMs: Long,
+    goalMode: String = "hypertrophy",
+    bodyweightKg: Double? = null,
     onOpenInsights: () -> Unit,
     onOpenTrainingIntelligence: () -> Unit,
 ) {
@@ -1113,11 +1189,11 @@ private fun TrainingIntelligenceCard(
     ) {
         // Eyebrow
         Text(
-            "TRAINING INTELLIGENCE",
-            color = c.accent,
+            "Training intelligence",
+            color = c.muted,
             fontSize = IronLogType.eyebrow.fontSize.sp,
             fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
-            letterSpacing = IronLogType.eyebrow.letterSpacing.sp,
+            letterSpacing = 0.sp,
         )
         // Dynamic headline
         Text(
@@ -1129,7 +1205,7 @@ private fun TrainingIntelligenceCard(
         )
         // Subtext
         Text(
-            "Log sessions to unlock adaptive targets that respond to your progress.",
+            "Log workouts so your targets can adapt to your progress.",
             color = c.muted,
             fontSize = IronLogType.meta.fontSize.sp,
         )
@@ -1140,8 +1216,8 @@ private fun TrainingIntelligenceCard(
             fontSize = IronLogType.micro.fontSize.sp,
             fontWeight = FontWeight.Medium,
         )
-        val suggestions = remember(recommendedDay, history, progressionPolicies) {
-            buildAdaptiveTargets(recommendedDay, history, progressionPolicies)
+        val suggestions = remember(recommendedDay, history, progressionPolicies, nowEpochMs, goalMode, bodyweightKg) {
+            buildAdaptiveTargets(recommendedDay, history, progressionPolicies, nowEpochMs, goalMode, bodyweightKg)
         }
         if (suggestions.isNotEmpty()) {
             Column(verticalArrangement = appSpacedBy(8.dp)) {
@@ -1210,7 +1286,7 @@ private fun TrainingIntelligenceCard(
         }
         // Recommended plan link
         Text(
-            "✦ Open recommended plan →",
+            "✦ Open training intelligence →",
             color = c.accent,
             fontSize = IronLogType.meta.fontSize.sp,
             fontWeight = FontWeight.SemiBold,
@@ -1246,7 +1322,7 @@ internal fun adaptiveTargetPresentation(
     return AdaptiveTargetPresentation(
         recommendation = recommendation,
         provenance = "${target.policy.label} · ${target.policy.source.label}",
-        statusLabel = if (target.plateau) "⟳ Plateau" else null,
+        statusLabel = if (target.plateau) "Plateau" else null,
     )
 }
 
@@ -1254,21 +1330,45 @@ internal fun buildAdaptiveTargets(
     day: UiPlanDay?,
     history: List<HistoryEntry>,
     policies: ProgressionPolicySnapshot,
+    nowEpochMs: Long = System.currentTimeMillis(),
+    goalMode: String? = null,
+    bodyweightKg: Double? = null,
 ): List<AdaptiveTarget> {
     if (day == null) return emptyList()
+    val now = Instant.ofEpochMilli(nowEpochMs)
+    val eligibleSessions = history.mapNotNull { session ->
+        com.ironlog.app.domain.gamification.parseHistoryInstant(session.date)
+            ?.takeIf { !it.isAfter(now) }?.let { session to it }
+    }.sortedWith(compareByDescending<Pair<HistoryEntry, Instant>> { it.second }.thenBy { it.first.id })
+        .distinctBy { it.first.id }
+        .map { it.first }
     return day.exercises.take(3).map { ex ->
-        val policy = policies.forPlanExercise(ex.id)
-        val matchingSession = history.firstOrNull { workout ->
-            workout.exercises.any { hx ->
-                hx.exerciseId == ex.exerciseId || hx.name.equals(ex.name, ignoreCase = true)
-            }
+        val policy = com.ironlog.app.domain.intelligence.ProgressionPolicyResolver.goalAdjusted(
+            policies.forPlanExercise(ex.id), goalMode, com.ironlog.app.domain.intelligence.isCompoundExercise(ex.name))
+        val trend = com.ironlog.app.domain.intelligence.LiftTrendEngine.trend(history, ex.exerciseId, ex.name, now, bodyweightKg = bodyweightKg)
+        fun matches(hx: com.ironlog.app.ui.model.HistoryExercise): Boolean =
+            (ex.exerciseId.isNotBlank() && hx.exerciseId == ex.exerciseId) || hx.name.equals(ex.name, ignoreCase = true)
+        val performances = eligibleSessions.mapNotNull { session ->
+            val rows = session.exercises.filter(::matches)
+            val row = rows.firstOrNull { hx -> hx.sets.any { com.ironlog.app.domain.training.TrainingSetPolicy.isValidWorkingSet(hx, it) } }
+            row?.let { session to it }
         }
-        val matchingHistory = matchingSession?.exercises?.firstOrNull { hx ->
-            hx.exerciseId == ex.exerciseId || hx.name.equals(ex.name, ignoreCase = true)
-        }
+        val matchingSession = performances.firstOrNull()?.first
+        val matchingHistory = performances.firstOrNull()?.second
         val workingSets = matchingHistory?.sets.orEmpty().filter { set ->
-            !set.isWarmup && !set.type.equals("warmup", ignoreCase = true) && set.reps > 0
+            matchingHistory != null && com.ironlog.app.domain.training.TrainingSetPolicy.isValidWorkingSet(matchingHistory, set)
         }
+        // One best eligible estimate per distinct session, then compare oldest to newest.
+        // Timed/bodyweight/assisted sets and invalid loads cannot become load-based plateau evidence.
+        val recentE1rm = eligibleSessions.filter { session -> session.exercises.any(::matches) }
+            .take(3).mapNotNull { session ->
+            session.exercises.filter(::matches).flatMap { hx ->
+                hx.sets.mapNotNull { com.ironlog.app.domain.training.TrainingSetPolicy.estimatedOneRm(hx, it) }
+            }.maxOrNull()
+        }.asReversed()
+        val plateau = (recentE1rm.size == 3 && recentE1rm.zipWithNext().all { (a, b) -> b <= a + 0.25 }) ||
+            trend.state == com.ironlog.app.domain.intelligence.LiftTrendState.STALLED ||
+            trend.state == com.ironlog.app.domain.intelligence.LiftTrendState.REGRESSING
         if (workingSets.isEmpty()) {
             AdaptiveTarget(ex.name, advice = null, policy = policy, plateau = false)
         } else {
@@ -1286,11 +1386,11 @@ internal fun buildAdaptiveTargets(
                 trackingType = matchingHistory?.trackingType ?: ex.trackingType,
                 targetSets = ex.sets,
                 targetReps = parseRepTarget(ex.reps, 8),
+                repTarget = com.ironlog.app.domain.training.RepTarget.forTracking(ex.reps.toString(), matchingHistory?.trackingType ?: ex.trackingType),
                 sourceDate = matchingSession?.date,
                 policy = policy,
+                trend = trend,
             )
-            val recentE1rm = workingSets.takeLast(3).map { it.weight * (1.0 + it.reps / 30.0) }
-            val plateau = recentE1rm.size >= 3 && recentE1rm.zipWithNext().all { (a, b) -> b <= a + 0.25 }
             AdaptiveTarget(
                 name = ex.name,
                 advice = advice,
@@ -1301,79 +1401,20 @@ internal fun buildAdaptiveTargets(
     }
 }
 
-@Composable
-private fun AccentBorderCard(modifier: Modifier, onClick: () -> Unit = {}, content: @Composable ColumnScope.() -> Unit) {
-    val c = useTheme()
-    Row(
-        modifier
-            .height(IntrinsicSize.Min)
-            .clip(RoundedCornerShape(IronLogRadius.md.dp))
-            .background(c.surface)
-            .border(1.dp, c.cardBorder, RoundedCornerShape(IronLogRadius.md.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Box(Modifier.width(3.dp).fillMaxHeight().background(c.accent))
-        Column(
-            Modifier.weight(1f).padding(12.dp),
-            verticalArrangement = appSpacedBy(4.dp),
-        ) {
-            content()
-        }
-    }
-}
-
-private fun homeScreenAgeDays(iso: String): Long = runCatching {
-    // Instant.parse requires a full ISO-8601 instant (with time + Z).
-    // Bare date strings like "2025-01-01" will throw DateTimeParseException;
-    // fall back to LocalDate.parse for those, and return MAX_VALUE on any failure
-    // so the entry is treated as too old to show (filtered out of the 30-day window).
-    val date = try {
-        Instant.parse(iso).atZone(ZoneId.systemDefault()).toLocalDate()
-    } catch (_: Exception) {
-        LocalDate.parse(iso.substringBefore('T'))
-    }
-    ChronoUnit.DAYS.between(date, LocalDate.now())
-}.getOrDefault(Long.MAX_VALUE)
-
-fun getStreak(
-    history: List<HistoryEntry>,
-    nowEpochMs: Long = System.currentTimeMillis(),
-    zoneId: ZoneId = ZoneId.systemDefault(),
-): Int = dailyWorkoutStreakDays(history, nowEpochMs, zoneId)
-
-fun getWeekKey(dateString: String, zoneId: ZoneId = ZoneId.systemDefault()): String {
-    val date = parseHistoryLocalDate(dateString, zoneId) ?: return ""
-    val fields = WeekFields.ISO
-    return "${date.get(fields.weekBasedYear())}-W${date.get(fields.weekOfWeekBasedYear()).toString().padStart(2, '0')}"
-}
-
-fun getGoalStreak(history: List<HistoryEntry>, weeklyGoalDays: Int, zoneId: ZoneId = ZoneId.systemDefault()): Int {
-    val target = max(1, min(7, weeklyGoalDays))
+fun getStreak(history: List<HistoryEntry>): Int {
     if (history.isEmpty()) return 0
-    val byWeek = linkedMapOf<String, MutableSet<String>>()
-    history.forEach { session ->
-        val day = parseHistoryLocalDate(session.date, zoneId) ?: return@forEach
-        val weekKey = getWeekKey(session.date, zoneId)
-        byWeek.getOrPut(weekKey) { linkedSetOf() }.add(day.toString())
-    }
+    val days = history.map { it.date.substringBefore('T') }.toSet().sortedDescending()
+    val today = LocalDate.now().toString()
+    val yesterday = LocalDate.now().minusDays(1).toString()
+    if (days.first() != today && days.first() != yesterday) return 0
     var streak = 0
-    byWeek.keys.sortedDescending().forEach { week ->
-        val count = byWeek[week]?.size ?: 0
-        if (count >= target) streak++ else if (streak > 0) return streak
+    var prev = LocalDate.parse(days.first())
+    for (d in days) {
+        val cur = LocalDate.parse(d)
+        val diff = java.time.Duration.between(cur.atStartOfDay(), prev.atStartOfDay()).toDays()
+        if (diff <= 1) { streak++; prev = cur } else break
     }
     return streak
-}
-
-fun countSessionsThisWeek(
-    history: List<HistoryEntry>,
-    now: LocalDate = LocalDate.now(),
-    zoneId: ZoneId = ZoneId.systemDefault(),
-): Int {
-    val fields = WeekFields.ISO
-    val y = now.get(fields.weekBasedYear())
-    val w = now.get(fields.weekOfWeekBasedYear())
-    return history.mapNotNull { parseHistoryLocalDate(it.date, zoneId) }
-        .count { d -> d.get(fields.weekBasedYear()) == y && d.get(fields.weekOfWeekBasedYear()) == w }
 }
 
 @Composable
@@ -1383,11 +1424,14 @@ private fun WeeklySummaryCard(
     volumeKg: Int,
     weightUnit: String,
     streak: Int,
+    goalDays: Int,
+    goalStreak: Int,
     onShare: () -> Unit,
 ) {
     val c = useTheme()
     val displayVol = if (weightUnit == "lbs") (volumeKg * 2.2046226218).roundToInt() else volumeKg
     val volStr = if (displayVol >= 1000) "%.1fk".format(displayVol / 1000.0) else displayVol.toString()
+    val progress = (sessions.toFloat() / goalDays.coerceAtLeast(1)).coerceIn(0f, 1f)
     Column(
         Modifier
             .fillMaxWidth()
@@ -1398,14 +1442,16 @@ private fun WeeklySummaryCard(
         verticalArrangement = appSpacedBy(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("WEEKLY SUMMARY", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = IronLogType.eyebrow.letterSpacing.sp)
-            TextButton(onClick = onShare) { Text("SHARE", color = c.accent, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Bold) }
+            Text("Weekly summary", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = 0.sp)
+            TextButton(onClick = onShare) { Text("Share", color = c.text, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Bold) }
         }
+        Text("Weekly goal: $sessions / $goalDays sessions · $goalStreak-week goal streak", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
+        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = c.accent, trackColor = c.faint)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = appSpacedBy(0.dp)) {
             SummaryStatPill("Workouts", sessions.toString(), Modifier.weight(1f))
             SummaryStatPill("Sets", sets.toString(), Modifier.weight(1f))
             SummaryStatPill("Volume", "$volStr $weightUnit", Modifier.weight(1f))
-            SummaryStatPill("Streak", "$streak d", Modifier.weight(1f))
+            SummaryStatPill("Day streak", "$streak d", Modifier.weight(1f))
         }
     }
 }
@@ -1414,13 +1460,13 @@ private fun WeeklySummaryCard(
 private fun SummaryStatPill(label: String, value: String, modifier: Modifier = Modifier) {
     val c = useTheme()
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = appSpacedBy(2.dp)) {
-        Text(value, color = c.text, fontWeight = FontWeight.ExtraBold, fontSize = IronLogType.section.fontSize.sp)
+        Text(value, color = c.text, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.section.fontSize.sp)
         Text(label, color = c.muted, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = 0.5.sp)
     }
 }
 
 @Composable
-private fun AthleteProfileCard(totalSessions: Int, streak: Int, onOpen: () -> Unit) {
+private fun AthleteProfileCard(totalSessions: Int, onOpen: () -> Unit) {
     val c = useTheme()
     Row(
         Modifier
@@ -1434,16 +1480,16 @@ private fun AthleteProfileCard(totalSessions: Int, streak: Int, onOpen: () -> Un
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(verticalArrangement = appSpacedBy(4.dp)) {
-            Text("TRAINING PROFILE", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = IronLogType.eyebrow.letterSpacing.sp)
-            Text("Program intelligence", color = c.text, fontWeight = FontWeight.ExtraBold, fontSize = IronLogType.section.fontSize.sp)
-            Text("$totalSessions logged sessions · $streak-day streak", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
+            Text("Training profile", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = 0.sp)
+            Text("Program intelligence", color = c.text, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.section.fontSize.sp)
+            Text("$totalSessions lifetime logged sessions", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
         }
         Text("→", color = c.accent, fontSize = IronLogType.title.fontSize.sp, fontWeight = FontWeight.Bold)
     }
 }
 
 @Composable
-private fun MilestonesCard(unlocked: Set<String>) {
+private fun MilestonesCard(unlocked: Set<String>, onOpen: () -> Unit) {
     val c = useTheme()
     val grades = IronGrade.entries.filter { it != IronGrade.UNCALIBRATED && it.label in unlocked }
     val achievements = BadgeDefinitions.all.filter { it.id in unlocked }
@@ -1453,14 +1499,20 @@ private fun MilestonesCard(unlocked: Set<String>) {
             .clip(RoundedCornerShape(IronLogRadius.lg.dp))
             .background(c.card)
             .border(1.dp, c.cardBorder, RoundedCornerShape(IronLogRadius.lg.dp))
+            .clickable(onClick = onOpen)
             .appPadding(16.dp),
         verticalArrangement = appSpacedBy(12.dp),
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("MILESTONES", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = IronLogType.eyebrow.letterSpacing.sp)
-            Text("${grades.size + achievements.size} earned", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
+            Text("Milestones", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = 0.sp)
+            TextButton(onClick = onOpen) {
+                Text("${grades.size + achievements.size} earned →", color = c.accent, fontSize = IronLogType.meta.fontSize.sp)
+            }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = appSpacedBy(10.dp)) {
+        // CLAUDE-PHONE-011 (phone pass): intrinsic row height + fillMaxHeight tiles, so a two-line title
+        // ("Muscle Memory") sets one shared height instead of one tile growing alone.
+        Row(Modifier.horizontalScroll(rememberScrollState()).height(androidx.compose.foundation.layout.IntrinsicSize.Max),
+            horizontalArrangement = appSpacedBy(10.dp)) {
             grades.forEach { grade -> HomeGradeMilestone(grade) }
             achievements.forEach { badge -> HomeAchievementMilestone(badge) }
         }
@@ -1474,6 +1526,8 @@ private fun HomeGradeMilestone(grade: IronGrade) {
     Column(
         Modifier
             .width(108.dp)
+            .heightIn(min = HOME_MILESTONE_MIN_HEIGHT) // CLAUDE-PHONE-011: grows for long labels, never clips
+            .fillMaxHeight()
             .clip(RoundedCornerShape(IronLogRadius.md.dp))
             .background(c.card)
             .border(1.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(IronLogRadius.md.dp))
@@ -1482,7 +1536,7 @@ private fun HomeGradeMilestone(grade: IronGrade) {
         verticalArrangement = appSpacedBy(6.dp),
     ) {
         IronGradeBadge(rank = grade.label, accent = accent, modifier = Modifier.size(58.dp))
-        Text("${grade.label} grade", color = c.text, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.SemiBold, maxLines = 2)
+        Text("${grade.label} grade", color = c.text, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
@@ -1492,6 +1546,8 @@ private fun HomeAchievementMilestone(badge: com.ironlog.app.domain.badges.BadgeD
     Column(
         Modifier
             .width(108.dp)
+            .heightIn(min = HOME_MILESTONE_MIN_HEIGHT) // CLAUDE-PHONE-011: grows for long labels, never clips
+            .fillMaxHeight()
             .clip(RoundedCornerShape(IronLogRadius.md.dp))
             .background(c.card)
             .border(1.dp, c.cardBorder, RoundedCornerShape(IronLogRadius.md.dp))
@@ -1503,3 +1559,35 @@ private fun HomeAchievementMilestone(badge: com.ironlog.app.domain.badges.BadgeD
         Text(badge.title, color = c.text, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
+
+/**
+ * CLAUDE-PHONE-001: the same 30-day qualifying set the Home session count always used (CreditedProof eligibility,
+ * unparseable dates excluded). Eligibility is unchanged; the average now uses this set too.
+ */
+internal fun homeRecentQualifyingSessions(
+    history: List<com.ironlog.app.ui.model.HistoryEntry>,
+    now: Instant,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): List<com.ironlog.app.ui.model.HistoryEntry> {
+    val windowStart = now.minusSeconds(30L * 86400)
+    return history.filter { entry ->
+        val at = com.ironlog.app.domain.gamification.parseHistoryInstant(entry.date) ?: return@filter false
+        com.ironlog.app.domain.gamification.CreditedProof.qualifies(entry, now, zoneId) && !at.isBefore(windowStart)
+    }
+}
+
+/** Mean duration in whole minutes over [sessions] with a positive duration; 0 means unavailable ("--"). */
+internal fun homeAverageMinutes(sessions: List<com.ironlog.app.ui.model.HistoryEntry>): Int {
+    val timed = sessions.filter { it.duration > 0 }
+    if (timed.isEmpty()) return 0
+    return (timed.sumOf { it.duration.toLong() }.toDouble() / timed.size / 60.0).roundToInt().coerceAtLeast(1)
+}
+
+/** Duration estimate for one plan day from that day's own logged sessions (latest ten); 0 hides the estimate. */
+internal fun homePlanDayAverageMinutes(history: List<com.ironlog.app.ui.model.HistoryEntry>, planDayId: String?): Int {
+    if (planDayId.isNullOrBlank()) return 0
+    return homeAverageMinutes(history.filter { it.planDayUid == planDayId }.take(10))
+}
+
+/** Shared floor for Home milestone tiles: badge + two micro lines + padding. */
+internal val HOME_MILESTONE_MIN_HEIGHT = 118.dp

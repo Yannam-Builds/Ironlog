@@ -1,6 +1,5 @@
 package com.ironlog.app.widget
 
-import android.content.Context
 import com.ironlog.app.data.objectbox.AthleteCalibrationEntity
 import com.ironlog.app.data.objectbox.AthleteCalibrationEntity_
 import com.ironlog.app.data.objectbox.AppSettingEntity
@@ -15,6 +14,8 @@ import com.ironlog.app.data.objectbox.PlanEntity
 import com.ironlog.app.data.objectbox.PlanEntity_
 import com.ironlog.app.data.objectbox.PlanExerciseEntity
 import com.ironlog.app.data.objectbox.PlanExerciseEntity_
+import com.ironlog.app.data.objectbox.WorkoutEntity
+import com.ironlog.app.data.objectbox.WorkoutEntity_
 import com.ironlog.app.domain.gamification.AthleteCalibration
 import com.ironlog.app.domain.gamification.BaselineCalibrationEngine
 import com.ironlog.app.domain.gamification.DailyProofStatus
@@ -25,8 +26,14 @@ import com.ironlog.app.domain.badges.BadgeDefinitions
 import com.ironlog.app.domain.gamification.buildDailyProofSummary
 import com.ironlog.app.domain.gamification.dailyWorkoutStreakDays
 import com.ironlog.app.domain.gamification.parseHistoryLocalDate
+import com.ironlog.app.domain.intelligence.ReadinessCalibrationEngine
 import com.ironlog.app.domain.intelligence.RecoveryReadinessEngine
 import com.ironlog.app.domain.intelligence.WorkoutSuggestionEngine
+import com.ironlog.app.domain.intelligence.TrainingDayPreferences
+import com.ironlog.app.domain.intelligence.TrainingSchedulePolicy
+import com.ironlog.app.services.NotificationKeys
+import org.json.JSONObject
+import com.ironlog.app.data.repository.completedRecoveryCardioSnapshot
 import com.ironlog.app.data.repository.onboardingBaselineBodyweightKg
 import com.ironlog.app.data.repository.onboardingEffectiveBaselineXp
 import com.ironlog.app.ui.model.HistoryEntry
@@ -43,10 +50,7 @@ import kotlinx.serialization.json.Json
 /**
  * Canonical widget snapshot builder using Iron Ledger as source of truth.
  */
-class WidgetDataRepository(
-    @Suppress("UNUSED_PARAMETER") context: Context,
-    private val boxStore: BoxStore,
-) {
+class WidgetDataRepository(private val boxStore: BoxStore) {
     private val ledgerEngine = IronLedgerEngine()
     private val streakEngine = StreakEngine()
     private val suggestionEngine = WorkoutSuggestionEngine()
@@ -80,11 +84,14 @@ class WidgetDataRepository(
         val reconciledXpForNextLevel = ledgerEngine.xpForLevel(reconciledLevel)
 
         val nowMs = System.currentTimeMillis()
-        val painFlags = com.ironlog.app.domain.intelligence.RECOVERY_REGIONS.filter { readSettingString("pain_flag_$it") == "true" }.toSet()
+        val painFlags = com.ironlog.app.domain.intelligence.RECOVERY_PAIN_REGIONS.filter { readSettingString("pain_flag_$it") == "true" }.toSet()
         val manual = com.ironlog.app.domain.intelligence.RecoveryCheckInCodec.decode(readSettingString("manual_recovery_input"), nowMs)
-        val readiness = RecoveryReadinessEngine.readinessByRegion(history, painFlags, nowMs)
+        val readiness = RecoveryReadinessEngine.readinessByRegion(
+            history, painFlags, nowMs,
+            cardioSessions = completedRecoveryCardioSnapshot(boxStore),
+            halfLifeMultipliers = ReadinessCalibrationEngine.halfLifeMultipliers(history),
+        )
         val (recommendedDayName, recommendedDayBlurb) = buildRecommendation(readiness, painFlags)
-        val weekSessions = com.ironlog.app.domain.gamification.creditedSessionsThisWeek(history, java.time.Instant.ofEpochMilli(nowMs))
         val readinessScore = RecoveryReadinessEngine.score(
             readiness, manual, nowMs
         ).scoreOrNull
@@ -97,10 +104,11 @@ class WidgetDataRepository(
             weeklyGoal = weeklyGoalSafe,
             recoveryCircuitCompletions = recoveryCircuitCompletions,
         )
+        val activeWorkoutLabel = readActiveWorkoutLabel()
         val dailyProof = buildDailyProofSummary(
             history = history,
             hasActivePlan = recommendedDayName != "No Plan",
-            activeWorkoutDayName = readActiveWorkoutDayName(),
+            activeWorkoutDayName = activeWorkoutLabel,
             readinessScore = readinessScore,
             nowEpochMs = nowMs,
             painFlags = painFlags,
@@ -111,21 +119,29 @@ class WidgetDataRepository(
             .mapNotNull { parseHistoryLocalDate(it.date) }.toSet()
         val weekStart = today.with(TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
         val weeklyCompletion = buildWeeklyCompletion(historyDates, weekStart)
+        val weekSessions = weeklyCompletion.count { it }
         val todayCompleted = today in historyDates
         val dailyStreakDays = dailyWorkoutStreakDays(history, nowMs)
         val previousWorkoutDate = historyDates.filter { it.isBefore(today) }.maxOrNull()
         val returnedAfterGap = todayCompleted &&
             previousWorkoutDate?.let { ChronoUnit.DAYS.between(it, today) >= 2 } == true
         val reminderMinutesOfDay = readDailyReminderMinutesOfDay()
-        val notificationsEnabled = readSettingString("notifications_enabled")
+        val notificationsEnabled = readSettingString(NotificationKeys.ENABLED)
             ?.equals("true", ignoreCase = true) ?: false
-        val minutesUntilWorkout = if (!todayCompleted && notificationsEnabled && reminderMinutesOfDay != null) {
-            minutesUntilScheduledTime(localNow, reminderMinutesOfDay)
-        } else null
-        val scheduledWorkoutHour = reminderMinutesOfDay?.div(60)
-        val isAtRisk = painFlags.isEmpty() && (dailyProof.status == DailyProofStatus.AT_RISK ||
-            (dailyStreakDays > 0 && !todayCompleted && localNow.hour >= 18))
-        val isRecoveryDay = dailyProof.status == DailyProofStatus.RECOVER_SMART
+        val trainingEnabled = readSettingString(NotificationKeys.TRAINING_ENABLED)
+            ?.equals("true", ignoreCase = true) ?: true
+        val settingsJson = readSettingString("ironlog_settings")
+            ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+        val trainingDays = TrainingDayPreferences.readFromSettings(settingsJson, weeklyGoalSafe)
+        val scheduleDay = TrainingSchedulePolicy.day(today, trainingDays, weeklyGoalSafe - weekSessions)
+        val timing = widgetWorkoutTiming(localNow, trainingDays, reminderMinutesOfDay,
+            notificationsEnabled && trainingEnabled && scheduleDay.shouldPrompt && activeWorkoutLabel == null, todayCompleted)
+        val minutesUntilWorkout = timing.minutesUntilWorkout
+        val isAtRisk = activeWorkoutLabel == null && trainingEnabled && scheduleDay.shouldPrompt && painFlags.isEmpty() &&
+            (dailyProof.status == DailyProofStatus.AT_RISK ||
+                (dailyStreakDays > 0 && !todayCompleted && localNow.hour >= 18))
+        val isRecoveryDay = activeWorkoutLabel == null && (dailyProof.status == DailyProofStatus.RECOVER_SMART ||
+            (!scheduleDay.isTrainingDay && !scheduleDay.shouldPrompt && !todayCompleted))
         val hasNewPb = isRecentWidgetEvent(
             eventEpochMs = readSettingString("widget_last_new_pb_ms")?.toLongOrNull(),
             nowEpochMs = nowMs,
@@ -138,7 +154,8 @@ class WidgetDataRepository(
                 weekSessionsCount = weekSessions,
                 weeklyGoal = weeklyGoalSafe,
                 minutesUntilWorkout = minutesUntilWorkout,
-                scheduledWorkoutHour = scheduledWorkoutHour,
+                scheduledWorkoutHour = timing.scheduledWorkoutHour,
+                scheduledWorkoutPassed = timing.scheduledWorkoutPassed,
                 isAtRisk = isAtRisk,
                 isRecoveryDay = isRecoveryDay,
                 hasRecentNewPb = hasNewPb,
@@ -182,7 +199,8 @@ class WidgetDataRepository(
             isRecoveryDay = isRecoveryDay,
             hasNewPb = hasNewPb,
             visualState = visualState,
-            primaryActionRoute = routeForVisualState(visualState, dailyProof.primaryRoute),
+            primaryActionRoute = if (activeWorkoutLabel != null) "ActiveWorkout"
+                else routeForVisualState(visualState, dailyProof.primaryRoute),
             lastUpdatedEpochMs = nowMs,
         )
     }
@@ -215,8 +233,9 @@ class WidgetDataRepository(
         val planExerciseBox = boxStore.boxFor(PlanExerciseEntity::class.java)
         val exerciseBox = boxStore.boxFor(ExerciseEntity::class.java)
 
-        val activePlan = planBox.query(PlanEntity_.isActive.equal(true))
+        val activePlan = planBox.query(PlanEntity_.isActive.equal(true)).orderDesc(PlanEntity_.updatedAt)
             .build().use { it.findFirst() }
+            ?: planBox.query().orderDesc(PlanEntity_.updatedAt).build().use { it.findFirst() }
             ?: return "No Plan" to ""
 
         val days = dayBox.query(PlanDayEntity_.planUid.equal(activePlan.uid))
@@ -281,22 +300,23 @@ class WidgetDataRepository(
             .joinToString(" ") { token -> token.replaceFirstChar(Char::titlecase) }
     }
 
-    private fun readActiveWorkoutDayName(): String? =
-        boxStore.boxFor(AppSettingEntity::class.java)
-            .query(com.ironlog.app.data.objectbox.AppSettingEntity_.key.equal("active_workout_day_name"))
-            .build().use { it.findFirst()?.value?.takeIf(String::isNotBlank) }
+    private fun readActiveWorkoutLabel(): String? {
+        val activeId = readSettingString("active_workout_id") ?: return null
+        val active = boxStore.boxFor(WorkoutEntity::class.java)
+            .query(WorkoutEntity_.uid.equal(activeId)).build().use { it.findFirst() }
+            ?.takeIf { it.status == "active" } ?: return null
+        return readSettingString("active_workout_day_name") ?: active.name.takeIf(String::isNotBlank)
+            ?: "Workout in progress"
+    }
 
     private fun readSettingString(key: String): String? =
         boxStore.boxFor(AppSettingEntity::class.java)
             .query(com.ironlog.app.data.objectbox.AppSettingEntity_.key.equal(key))
             .build().use { it.findFirst()?.value?.takeIf(String::isNotBlank) }
 
-    private fun readDailyReminderMinutesOfDay(): Int? {
-        return readSettingString("dailyReminderTimeMinutes")
-            ?.toDoubleOrNull()
-            ?.toInt()
-            ?.takeIf { it in 0 until 24 * 60 }
-    }
+    private fun readDailyReminderMinutesOfDay(): Int = TrainingSchedulePolicy.reminderMinutes(
+        readSettingString(NotificationKeys.REMINDER_MINUTES)?.toDoubleOrNull()
+    )
 
     private fun routeForVisualState(
         visualState: WidgetVisualState,

@@ -98,6 +98,12 @@ internal fun validateBackupData(source: JSONObject, existing: JSONObject? = null
             if (table == "workouts" && row.has("status") && row.optString("status") !in setOf("completed", "active", "abandoned")) {
                 errors += "$location has an unknown workout status."; continue
             }
+            // Missing completion is supported in older exports. When both timestamps are
+            // supplied, preserve their meaning instead of importing an impossible interval.
+            if (table == "workouts" && row.opt("started_at") is Number && row.opt("completed_at") is Number &&
+                row.getLong("completed_at") < row.getLong("started_at")) {
+                errors += "$location completed_at precedes started_at."; continue
+            }
             if (table == "app_settings" && row.has("value_type") && row.optString("value_type") !in setOf("string", "json", "number", "boolean")) {
                 errors += "$location has an unknown setting type."; continue
             }

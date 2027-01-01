@@ -9,7 +9,7 @@ internal data class CloudSummaryState(val loading: Boolean, val text: String?, v
 
 /** Shared, configuration-keyed request lifecycle. Removing the host cancels pending work. */
 @Composable
-internal fun CloudSummaryHost(enabled: Boolean, requestKey: Any?, load: suspend () -> String): CloudSummaryState {
+internal fun rememberCloudSummary(enabled: Boolean, requestKey: Any?, load: suspend () -> String): CloudSummaryState {
     if (!enabled) return CloudSummaryState(false, null, {})
     return key(requestKey) {
         var text by remember { mutableStateOf<String?>(null) }

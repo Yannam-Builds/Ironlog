@@ -47,15 +47,17 @@ class StatsRepository(
             eligibleStatsHistory(history, now, zoneId).count {
                 com.ironlog.app.domain.gamification.parseHistoryInstant(it.date, zoneId)?.isBefore(start) == false
             }.toLong()
-        }.flowOn(Dispatchers.IO)
+        }.flowOn(com.ironlog.app.data.objectbox.DatabaseIo)
     }
 
-    suspend fun getSessionsPerWeekSnapshot(): Long = withContext(Dispatchers.IO) {
+    suspend fun getSessionsPerWeekSnapshot(): Long = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         val now = clock()
         val weekStart = statsWeekStart(now, zoneId).toEpochMilli()
-        workoutsBox.query(WorkoutEntity_.status.equal("completed").and(WorkoutEntity_.startedAt.greaterOrEqual(weekStart))
-            .and(WorkoutEntity_.startedAt.lessOrEqual(now.toEpochMilli())))
-            .build().use { it.count() }
+        store.callInReadTx {
+            workoutsBox.query(WorkoutEntity_.status.equal("completed").and(WorkoutEntity_.startedAt.greaterOrEqual(weekStart))
+                .and(WorkoutEntity_.startedAt.lessOrEqual(now.toEpochMilli())))
+                .build().use { it.count() }
+        }
     }
 
     suspend fun completedHistorySnapshot(): List<HistoryEntry> = HistoryRepository(store).completedSnapshot()
@@ -65,21 +67,21 @@ class StatsRepository(
         .map { completedHistorySnapshot() }
         .distinctUntilChanged()
         .conflate()
-        .flowOn(Dispatchers.IO)
+        .flowOn(com.ironlog.app.data.objectbox.DatabaseIo)
 
-    fun getWeeklyVolumeFlow(): Flow<Double> = completedHistoryFlow().map(::weeklyVolume).flowOn(Dispatchers.IO)
+    fun getWeeklyVolumeFlow(): Flow<Double> = completedHistoryFlow().map(::weeklyVolume).flowOn(com.ironlog.app.data.objectbox.DatabaseIo)
 
-    suspend fun getWeeklyVolumeSnapshot(): Double = withContext(Dispatchers.IO) { weeklyVolume(completedHistorySnapshot()) }
+    suspend fun getWeeklyVolumeSnapshot(): Double = withContext(com.ironlog.app.data.objectbox.DatabaseIo) { weeklyVolume(completedHistorySnapshot()) }
 
     private fun weeklyVolume(history: List<HistoryEntry>): Double = projectWeeklyVolume(history, clock(), zoneId)
 
     fun getExerciseEstimatedOneRepMaxFlow(exerciseId: String): Flow<Double> =
         combine(completedHistoryFlow(), personalBestResetFlow()) { history, resetAt ->
             bestEstimate(history, exerciseId, resetAt)
-        }.flowOn(Dispatchers.IO)
+        }.flowOn(com.ironlog.app.data.objectbox.DatabaseIo)
 
     suspend fun getExerciseEstimatedOneRepMaxSnapshot(exerciseId: String): Double =
-        withContext(Dispatchers.IO) {
+        withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
             bestEstimate(completedHistorySnapshot(), exerciseId, prSettings.getPersonalBestResetAt())
         }
 
@@ -88,9 +90,9 @@ class StatsRepository(
             .maxOfOrNull { it.estimatedOneRm } ?: 0.0
 
     fun getPRsFlow(): Flow<List<PrRecord>> =
-        combine(completedHistoryFlow(), personalBestResetFlow(), ::prRecords).flowOn(Dispatchers.IO)
+        combine(completedHistoryFlow(), personalBestResetFlow(), ::prRecords).flowOn(com.ironlog.app.data.objectbox.DatabaseIo)
 
-    suspend fun getPRsSnapshot(): List<PrRecord> = withContext(Dispatchers.IO) {
+    suspend fun getPRsSnapshot(): List<PrRecord> = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         prRecords(completedHistorySnapshot(), prSettings.getPersonalBestResetAt())
     }
 
@@ -113,10 +115,10 @@ class StatsRepository(
             .distinctUntilChanged()
 
     fun getMuscleVolumeFlow(timeRange: Int = 14): Flow<Map<String, Double>> =
-        completedHistoryFlow().map { muscleVolume(it, timeRange) }.flowOn(Dispatchers.IO)
+        completedHistoryFlow().map { muscleVolume(it, timeRange) }.flowOn(com.ironlog.app.data.objectbox.DatabaseIo)
 
     suspend fun getMuscleVolumeSnapshot(timeRange: Int = 14): Map<String, Double> =
-        withContext(Dispatchers.IO) { muscleVolume(completedHistorySnapshot(), timeRange) }
+        withContext(com.ironlog.app.data.objectbox.DatabaseIo) { muscleVolume(completedHistorySnapshot(), timeRange) }
 
     private fun muscleVolume(history: List<HistoryEntry>, timeRange: Int): Map<String, Double> =
         projectMuscleVolume(history, timeRange, clock(), zoneId)

@@ -1,0 +1,831 @@
+{
+  "sourceCommit": "f00c92c7dcf1216a928a52c3706c7ce8e2f71ed5",
+  "aliases": [
+    {
+      "id": "ab_roller",
+      "name": "Ab Wheel Rollout",
+      "alias": "Ab Roller"
+    },
+    {
+      "id": "air_bike",
+      "name": "Bicycle Crunch",
+      "alias": "Air Bike"
+    },
+    {
+      "id": "ankle_on_the_knee",
+      "name": "Ankle on the Knee",
+      "alias": "Ankle On The Knee"
+    },
+    {
+      "id": "around_the_worlds",
+      "name": "Around the Worlds",
+      "alias": "Around The Worlds"
+    },
+    {
+      "id": "band_assisted_pullup",
+      "name": "Band Assisted Pull-up",
+      "alias": "Band Assisted Pull-Up"
+    },
+    {
+      "id": "band_good_morning_pull_through",
+      "name": "Band Good Morning (pull Through)",
+      "alias": "Band Good Morning (Pull Through)"
+    },
+    {
+      "id": "barbell_ab_rollout__on_knees",
+      "name": "Barbell Ab Rollout - on Knees",
+      "alias": "Barbell Ab Rollout - On Knees"
+    },
+    {
+      "id": "longhaul_hack_squat_barbell",
+      "name": "Hack Squat - Barbell",
+      "alias": "Barbell Hack Squat"
+    },
+    {
+      "id": "longhaul_rear_delt_row_barbell",
+      "name": "Rear Delt Row - Barbell",
+      "alias": "Barbell Rear Delt Row"
+    },
+    {
+      "id": "barbell_rollout_from_bench",
+      "name": "Barbell Rollout From Bench",
+      "alias": "Barbell Rollout from Bench"
+    },
+    {
+      "id": "barbell_shrug_behind_the_back",
+      "name": "Barbell Shrug Behind the Back",
+      "alias": "Barbell Shrug Behind The Back"
+    },
+    {
+      "id": "barbell_squat_to_a_bench",
+      "name": "Barbell Squat to A Bench",
+      "alias": "Barbell Squat To A Bench"
+    },
+    {
+      "id": "bench_press_with_chains",
+      "name": "Bench Press With Chains",
+      "alias": "Bench Press with Chains"
+    },
+    {
+      "id": "bent_over_dumbbell_rear_delt_raise_with_head_on_bench",
+      "name": "Bent Over Dumbbell Rear Delt Raise With Head on Bench",
+      "alias": "Bent Over Dumbbell Rear Delt Raise With Head On Bench"
+    },
+    {
+      "id": "bodyup",
+      "name": "Body-up",
+      "alias": "Body-Up"
+    },
+    {
+      "id": "bottomsup_clean_from_the_hang_position",
+      "name": "Bottoms-up Clean From the Hang Position",
+      "alias": "Bottoms-Up Clean From The Hang Position"
+    },
+    {
+      "id": "bottoms_up",
+      "name": "Bottoms up",
+      "alias": "Bottoms Up"
+    },
+    {
+      "id": "box_jump_multiple_response",
+      "name": "Box Jump (multiple Response)",
+      "alias": "Box Jump (Multiple Response)"
+    },
+    {
+      "id": "box_squat_with_bands",
+      "name": "Box Squat With Bands",
+      "alias": "Box Squat with Bands"
+    },
+    {
+      "id": "box_squat_with_chains",
+      "name": "Box Squat With Chains",
+      "alias": "Box Squat with Chains"
+    },
+    {
+      "id": "butt_lift_bridge",
+      "name": "Butt Lift (bridge)",
+      "alias": "Butt Lift (Bridge)"
+    },
+    {
+      "id": "cable_shrugs",
+      "name": "Cable Shrug",
+      "alias": "Cable Shrugs"
+    },
+    {
+      "id": "calf_press_on_the_leg_press_machine",
+      "name": "Calf Press on the Leg Press Machine",
+      "alias": "Calf Press On The Leg Press Machine"
+    },
+    {
+      "id": "calf_raise_on_a_dumbbell",
+      "name": "Calf Raise on A Dumbbell",
+      "alias": "Calf Raise On A Dumbbell"
+    },
+    {
+      "id": "chest_and_front_of_shoulder_stretch",
+      "name": "Chest and Front of Shoulder Stretch",
+      "alias": "Chest And Front Of Shoulder Stretch"
+    },
+    {
+      "id": "chest_push_from_3_point_stance",
+      "name": "Chest Push From 3 Point Stance",
+      "alias": "Chest Push from 3 point stance"
+    },
+    {
+      "id": "chest_push_multiple_response",
+      "name": "Chest Push (multiple Response)",
+      "alias": "Chest Push (multiple response)"
+    },
+    {
+      "id": "chest_push_single_response",
+      "name": "Chest Push (single Response)",
+      "alias": "Chest Push (single response)"
+    },
+    {
+      "id": "chest_push_with_run_release",
+      "name": "Chest Push With Run Release",
+      "alias": "Chest Push with Run Release"
+    },
+    {
+      "id": "chinup",
+      "name": "Chin-up",
+      "alias": "Chin-Up"
+    },
+    {
+      "id": "chin_to_chest_stretch",
+      "name": "Chin to Chest Stretch",
+      "alias": "Chin To Chest Stretch"
+    },
+    {
+      "id": "clean_from_blocks",
+      "name": "Clean From Blocks",
+      "alias": "Clean from Blocks"
+    },
+    {
+      "id": "clock_pushup",
+      "name": "Clock Push-up",
+      "alias": "Clock Push-Up"
+    },
+    {
+      "id": "closegrip_ezbar_curl_with_band",
+      "name": "Close-Grip EZ-Bar Curl With Band",
+      "alias": "Close-Grip EZ-Bar Curl with Band"
+    },
+    {
+      "id": "closegrip_pushup_off_of_a_dumbbell",
+      "name": "Close-Grip Push-up Off of A Dumbbell",
+      "alias": "Close-Grip Push-Up off of a Dumbbell"
+    },
+    {
+      "id": "concentration_curls",
+      "name": "Concentration Curl",
+      "alias": "Concentration Curls"
+    },
+    {
+      "id": "crunch__legs_on_exercise_ball",
+      "name": "Crunch - Legs on Exercise Ball",
+      "alias": "Crunch - Legs On Exercise Ball"
+    },
+    {
+      "id": "deadlift_with_bands",
+      "name": "Deadlift With Bands",
+      "alias": "Deadlift with Bands"
+    },
+    {
+      "id": "deadlift_with_chains",
+      "name": "Deadlift With Chains",
+      "alias": "Deadlift with Chains"
+    },
+    {
+      "id": "decline_closegrip_bench_to_skull_crusher",
+      "name": "Decline Close-Grip Bench to Skull Crusher",
+      "alias": "Decline Close-Grip Bench To Skull Crusher"
+    },
+    {
+      "id": "decline_pushup",
+      "name": "Decline Push-up",
+      "alias": "Decline Push-Up"
+    },
+    {
+      "id": "dumbbell_bench_press_with_neutral_grip",
+      "name": "Dumbbell Bench Press With Neutral Grip",
+      "alias": "Dumbbell Bench Press with Neutral Grip"
+    },
+    {
+      "id": "dumbbell_squat_to_a_bench",
+      "name": "Dumbbell Squat to A Bench",
+      "alias": "Dumbbell Squat To A Bench"
+    },
+    {
+      "id": "dumbbell_step_ups",
+      "name": "Dumbbell Step-Up",
+      "alias": "Dumbbell Step Ups"
+    },
+    {
+      "id": "external_rotation_with_band",
+      "name": "External Rotation With Band",
+      "alias": "External Rotation with Band"
+    },
+    {
+      "id": "external_rotation_with_cable",
+      "name": "External Rotation With Cable",
+      "alias": "External Rotation with Cable"
+    },
+    {
+      "id": "floor_press_with_chains",
+      "name": "Floor Press With Chains",
+      "alias": "Floor Press with Chains"
+    },
+    {
+      "id": "forward_drag_with_press",
+      "name": "Forward Drag With Press",
+      "alias": "Forward Drag with Press"
+    },
+    {
+      "id": "front_barbell_squat_to_a_bench",
+      "name": "Front Barbell Squat to A Bench",
+      "alias": "Front Barbell Squat To A Bench"
+    },
+    {
+      "id": "front_cone_hops_or_hurdle_hops",
+      "name": "Front Cone Hops (or Hurdle Hops)",
+      "alias": "Front Cone Hops (or hurdle hops)"
+    },
+    {
+      "id": "front_raise_and_pullover",
+      "name": "Front Raise and Pullover",
+      "alias": "Front Raise And Pullover"
+    },
+    {
+      "id": "front_squat_clean_grip",
+      "name": "Front Squat (clean Grip)",
+      "alias": "Front Squat (Clean Grip)"
+    },
+    {
+      "id": "full_rangeofmotion_lat_pulldown",
+      "name": "Full Range-of-Motion Lat Pulldown",
+      "alias": "Full Range-Of-Motion Lat Pulldown"
+    },
+    {
+      "id": "good_morning_off_pins",
+      "name": "Good Morning Off Pins",
+      "alias": "Good Morning off Pins"
+    },
+    {
+      "id": "hammer_curls",
+      "name": "Hammer Curl",
+      "alias": "Hammer Curls"
+    },
+    {
+      "id": "hip_extension_with_bands",
+      "name": "Hip Extension With Bands",
+      "alias": "Hip Extension with Bands"
+    },
+    {
+      "id": "hip_flexion_with_band",
+      "name": "Hip Flexion With Band",
+      "alias": "Hip Flexion with Band"
+    },
+    {
+      "id": "hip_lift_with_band",
+      "name": "Hip Lift With Band",
+      "alias": "Hip Lift with Band"
+    },
+    {
+      "id": "hug_knees_to_chest",
+      "name": "Hug Knees to Chest",
+      "alias": "Hug Knees To Chest"
+    },
+    {
+      "id": "hyperextensions_back_extensions",
+      "name": "Hyperextensions (back Extensions)",
+      "alias": "Hyperextensions (Back Extensions)"
+    },
+    {
+      "id": "incline_hammer_curls",
+      "name": "Incline Hammer Curl",
+      "alias": "Incline Hammer Curls"
+    },
+    {
+      "id": "incline_pushup",
+      "name": "Incline Push-up",
+      "alias": "Incline Push-Up"
+    },
+    {
+      "id": "incline_pushup_closegrip",
+      "name": "Incline Push-up Close-Grip",
+      "alias": "Incline Push-Up Close-Grip"
+    },
+    {
+      "id": "incline_pushup_depth_jump",
+      "name": "Incline Push-up Depth Jump",
+      "alias": "Incline Push-Up Depth Jump"
+    },
+    {
+      "id": "incline_pushup_medium",
+      "name": "Incline Push-up Medium",
+      "alias": "Incline Push-Up Medium"
+    },
+    {
+      "id": "incline_pushup_reverse_grip",
+      "name": "Incline Push-up Reverse Grip",
+      "alias": "Incline Push-Up Reverse Grip"
+    },
+    {
+      "id": "incline_pushup_wide",
+      "name": "Incline Push-up Wide",
+      "alias": "Incline Push-Up Wide"
+    },
+    {
+      "id": "internal_rotation_with_band",
+      "name": "Internal Rotation With Band",
+      "alias": "Internal Rotation with Band"
+    },
+    {
+      "id": "inverted_row_with_straps",
+      "name": "Inverted Row With Straps",
+      "alias": "Inverted Row with Straps"
+    },
+    {
+      "id": "isometric_neck_exercise__front_and_back",
+      "name": "Isometric Neck Exercise - Front and Back",
+      "alias": "Isometric Neck Exercise - Front And Back"
+    },
+    {
+      "id": "jackknife_situp",
+      "name": "Jackknife Sit-up",
+      "alias": "Jackknife Sit-Up"
+    },
+    {
+      "id": "janda_situp",
+      "name": "Janda Sit-up",
+      "alias": "Janda Sit-Up"
+    },
+    {
+      "id": "kettlebell_pass_between_the_legs",
+      "name": "Kettlebell Pass Between the Legs",
+      "alias": "Kettlebell Pass Between The Legs"
+    },
+    {
+      "id": "kettlebell_turkish_getup_lunge_style",
+      "name": "Kettlebell Turkish Get-up (lunge Style)",
+      "alias": "Kettlebell Turkish Get-Up (Lunge style)"
+    },
+    {
+      "id": "kettlebell_turkish_getup_squat_style",
+      "name": "Kettlebell Turkish Get-up (squat Style)",
+      "alias": "Kettlebell Turkish Get-Up (Squat style)"
+    },
+    {
+      "id": "kipping_muscle_up",
+      "name": "Kipping Muscle up",
+      "alias": "Kipping Muscle Up"
+    },
+    {
+      "id": "knee_across_the_body",
+      "name": "Knee Across the Body",
+      "alias": "Knee Across The Body"
+    },
+    {
+      "id": "kneehip_raise_on_parallel_bars",
+      "name": "Knee/Hip Raise on Parallel Bars",
+      "alias": "Knee/Hip Raise On Parallel Bars"
+    },
+    {
+      "id": "landmine_180s",
+      "name": "Landmine 180",
+      "alias": "Landmine 180's"
+    },
+    {
+      "id": "legup_hamstring_stretch",
+      "name": "Leg-up Hamstring Stretch",
+      "alias": "Leg-Up Hamstring Stretch"
+    },
+    {
+      "id": "leg_extensions",
+      "name": "Leg Extension",
+      "alias": "Leg Extensions"
+    },
+    {
+      "id": "low_pulley_row_to_neck",
+      "name": "Low Pulley Row to Neck",
+      "alias": "Low Pulley Row To Neck"
+    },
+    {
+      "id": "lying_closegrip_bar_curl_on_high_pulley",
+      "name": "Lying Close-Grip Bar Curl on High Pulley",
+      "alias": "Lying Close-Grip Bar Curl On High Pulley"
+    },
+    {
+      "id": "lying_closegrip_barbell_triceps_extension_behind_the_head",
+      "name": "Lying Close-Grip Barbell Triceps Extension Behind the Head",
+      "alias": "Lying Close-Grip Barbell Triceps Extension Behind The Head"
+    },
+    {
+      "id": "lying_closegrip_barbell_triceps_press_to_chin",
+      "name": "Lying Close-Grip Barbell Triceps Press to Chin",
+      "alias": "Lying Close-Grip Barbell Triceps Press To Chin"
+    },
+    {
+      "id": "lying_face_down_plate_neck_resistance",
+      "name": "Lying Face down Plate Neck Resistance",
+      "alias": "Lying Face Down Plate Neck Resistance"
+    },
+    {
+      "id": "lying_face_up_plate_neck_resistance",
+      "name": "Lying Face up Plate Neck Resistance",
+      "alias": "Lying Face Up Plate Neck Resistance"
+    },
+    {
+      "id": "machine_preacher_curls",
+      "name": "Machine Preacher Curl",
+      "alias": "Machine Preacher Curls"
+    },
+    {
+      "id": "machine_shoulder_military_press",
+      "name": "Machine Shoulder (military) Press",
+      "alias": "Machine Shoulder (Military) Press"
+    },
+    {
+      "id": "mountain_climbers",
+      "name": "Mountain Climber",
+      "alias": "Mountain Climbers"
+    },
+    {
+      "id": "muscle_up",
+      "name": "Muscle up",
+      "alias": "Muscle Up"
+    },
+    {
+      "id": "oblique_crunches__on_the_floor",
+      "name": "Oblique Crunches - on the Floor",
+      "alias": "Oblique Crunches - On The Floor"
+    },
+    {
+      "id": "onyourback_quad_stretch",
+      "name": "on-Your-Back Quad Stretch",
+      "alias": "On-Your-Back Quad Stretch"
+    },
+    {
+      "id": "on_your_side_quad_stretch",
+      "name": "on Your Side Quad Stretch",
+      "alias": "On Your Side Quad Stretch"
+    },
+    {
+      "id": "onearm_kettlebell_military_press_to_the_side",
+      "name": "One-Arm Kettlebell Military Press to the Side",
+      "alias": "One-Arm Kettlebell Military Press To The Side"
+    },
+    {
+      "id": "one_arm_chinup",
+      "name": "One Arm Chin-up",
+      "alias": "One Arm Chin-Up"
+    },
+    {
+      "id": "one_knee_to_chest",
+      "name": "One Knee to Chest",
+      "alias": "One Knee To Chest"
+    },
+    {
+      "id": "otisup",
+      "name": "Otis-up",
+      "alias": "Otis-Up"
+    },
+    {
+      "id": "palmsdown_dumbbell_wrist_curl_over_a_bench",
+      "name": "Palms-down Dumbbell Wrist Curl Over A Bench",
+      "alias": "Palms-Down Dumbbell Wrist Curl Over A Bench"
+    },
+    {
+      "id": "palmsdown_wrist_curl_over_a_bench",
+      "name": "Palms-down Wrist Curl Over A Bench",
+      "alias": "Palms-Down Wrist Curl Over A Bench"
+    },
+    {
+      "id": "palmsup_barbell_wrist_curl_over_a_bench",
+      "name": "Palms-up Barbell Wrist Curl Over A Bench",
+      "alias": "Palms-Up Barbell Wrist Curl Over A Bench"
+    },
+    {
+      "id": "palmsup_dumbbell_wrist_curl_over_a_bench",
+      "name": "Palms-up Dumbbell Wrist Curl Over A Bench",
+      "alias": "Palms-Up Dumbbell Wrist Curl Over A Bench"
+    },
+    {
+      "id": "plyo_kettlebell_pushups",
+      "name": "Plyo Kettlebell Push-Ups",
+      "alias": "Plyo Kettlebell Pushups"
+    },
+    {
+      "id": "power_clean_from_blocks",
+      "name": "Power Clean From Blocks",
+      "alias": "Power Clean from Blocks"
+    },
+    {
+      "id": "power_snatch_from_blocks",
+      "name": "Power Snatch From Blocks",
+      "alias": "Power Snatch from Blocks"
+    },
+    {
+      "id": "press_situp",
+      "name": "Press Sit-up",
+      "alias": "Press Sit-Up"
+    },
+    {
+      "id": "pullups",
+      "name": "Pull-up",
+      "alias": "Pullups"
+    },
+    {
+      "id": "pushup_wide",
+      "name": "Push-up Wide",
+      "alias": "Push-Up Wide"
+    },
+    {
+      "id": "pushups_with_feet_on_an_exercise_ball",
+      "name": "Push-Ups With Feet on An Exercise Ball",
+      "alias": "Push-Ups With Feet On An Exercise Ball"
+    },
+    {
+      "id": "push_up_to_side_plank",
+      "name": "Push-up to Side Plank",
+      "alias": "Push Up to Side Plank"
+    },
+    {
+      "id": "pushups",
+      "name": "Push-up",
+      "alias": "Pushups"
+    },
+    {
+      "id": "pushups_close_and_wide_hand_positions",
+      "name": "Push-Ups (close and Wide Hand Positions)",
+      "alias": "Pushups (Close and Wide Hand Positions)"
+    },
+    {
+      "id": "rack_pull_with_bands",
+      "name": "Rack Pull With Bands",
+      "alias": "Rack Pull with Bands"
+    },
+    {
+      "id": "rack_pulls",
+      "name": "Rack Pull",
+      "alias": "Rack Pulls"
+    },
+    {
+      "id": "return_push_from_stance",
+      "name": "Return Push From Stance",
+      "alias": "Return Push from Stance"
+    },
+    {
+      "id": "romanian_deadlift_from_deficit",
+      "name": "Romanian Deadlift From Deficit",
+      "alias": "Romanian Deadlift from Deficit"
+    },
+    {
+      "id": "round_the_world_shoulder_stretch",
+      "name": "Round the World Shoulder Stretch",
+      "alias": "Round The World Shoulder Stretch"
+    },
+    {
+      "id": "scapular_pullup",
+      "name": "Scapular Pull-up",
+      "alias": "Scapular Pull-Up"
+    },
+    {
+      "id": "seated_cable_rows",
+      "name": "Seated Cable Row",
+      "alias": "Seated Cable Rows"
+    },
+    {
+      "id": "seated_dumbbell_palmsdown_wrist_curl",
+      "name": "Seated Dumbbell Palms-down Wrist Curl",
+      "alias": "Seated Dumbbell Palms-Down Wrist Curl"
+    },
+    {
+      "id": "seated_dumbbell_palmsup_wrist_curl",
+      "name": "Seated Dumbbell Palms-up Wrist Curl",
+      "alias": "Seated Dumbbell Palms-Up Wrist Curl"
+    },
+    {
+      "id": "seated_good_mornings",
+      "name": "Seated Good Morning",
+      "alias": "Seated Good Mornings"
+    },
+    {
+      "id": "seated_onearm_dumbbell_palmsdown_wrist_curl",
+      "name": "Seated One-Arm Dumbbell Palms-down Wrist Curl",
+      "alias": "Seated One-Arm Dumbbell Palms-Down Wrist Curl"
+    },
+    {
+      "id": "seated_onearm_dumbbell_palmsup_wrist_curl",
+      "name": "Seated One-Arm Dumbbell Palms-up Wrist Curl",
+      "alias": "Seated One-Arm Dumbbell Palms-Up Wrist Curl"
+    },
+    {
+      "id": "seated_onearm_cable_pulley_rows",
+      "name": "Seated One-Arm Cable Pulley Rows",
+      "alias": "Seated One-arm Cable Pulley Rows"
+    },
+    {
+      "id": "seated_palmup_barbell_wrist_curl",
+      "name": "Seated Palm-up Barbell Wrist Curl",
+      "alias": "Seated Palm-Up Barbell Wrist Curl"
+    },
+    {
+      "id": "seated_palmsdown_barbell_wrist_curl",
+      "name": "Seated Palms-down Barbell Wrist Curl",
+      "alias": "Seated Palms-Down Barbell Wrist Curl"
+    },
+    {
+      "id": "seated_twoarm_palmsup_lowpulley_wrist_curl",
+      "name": "Seated Two-Arm Palms-up Low-Pulley Wrist Curl",
+      "alias": "Seated Two-Arm Palms-Up Low-Pulley Wrist Curl"
+    },
+    {
+      "id": "seesaw_press_alternating_side_press",
+      "name": "See-Saw Press (alternating Side Press)",
+      "alias": "See-Saw Press (Alternating Side Press)"
+    },
+    {
+      "id": "side_to_side_chins",
+      "name": "Side to Side Chins",
+      "alias": "Side To Side Chins"
+    },
+    {
+      "id": "singlearm_pushup",
+      "name": "Single-Arm Push-up",
+      "alias": "Single-Arm Push-Up"
+    },
+    {
+      "id": "single_leg_pushoff",
+      "name": "Single Leg Push-Off",
+      "alias": "Single Leg Push-off"
+    },
+    {
+      "id": "situp",
+      "name": "Sit-up",
+      "alias": "Sit-Up"
+    },
+    {
+      "id": "longhaul_incline_bench_press_smith_machine",
+      "name": "Incline Bench Press - Smith Machine",
+      "alias": "Smith Machine Incline Bench Press"
+    },
+    {
+      "id": "snatch_from_blocks",
+      "name": "Snatch From Blocks",
+      "alias": "Snatch from Blocks"
+    },
+    {
+      "id": "split_squat_with_dumbbells",
+      "name": "Split Squat With Dumbbells",
+      "alias": "Split Squat with Dumbbells"
+    },
+    {
+      "id": "squat_with_bands",
+      "name": "Squat With Bands",
+      "alias": "Squat with Bands"
+    },
+    {
+      "id": "squat_with_chains",
+      "name": "Squat With Chains",
+      "alias": "Squat with Chains"
+    },
+    {
+      "id": "squat_with_plate_movers",
+      "name": "Squat With Plate Movers",
+      "alias": "Squat with Plate Movers"
+    },
+    {
+      "id": "standing_palmsup_barbell_behind_the_back_wrist_curl",
+      "name": "Standing Palms-up Barbell Behind the Back Wrist Curl",
+      "alias": "Standing Palms-Up Barbell Behind The Back Wrist Curl"
+    },
+    {
+      "id": "standing_soleus_and_achilles_stretch",
+      "name": "Standing Soleus and Achilles Stretch",
+      "alias": "Standing Soleus And Achilles Stretch"
+    },
+    {
+      "id": "stepup_with_knee_raise",
+      "name": "Step-up With Knee Raise",
+      "alias": "Step-up with Knee Raise"
+    },
+    {
+      "id": "sumo_deadlift_with_bands",
+      "name": "Sumo Deadlift With Bands",
+      "alias": "Sumo Deadlift with Bands"
+    },
+    {
+      "id": "sumo_deadlift_with_chains",
+      "name": "Sumo Deadlift With Chains",
+      "alias": "Sumo Deadlift with Chains"
+    },
+    {
+      "id": "suspended_pushup",
+      "name": "Suspended Push-up",
+      "alias": "Suspended Push-Up"
+    },
+    {
+      "id": "tbar_row_with_handle",
+      "name": "T-Bar Row With Handle",
+      "alias": "T-Bar Row with Handle"
+    },
+    {
+      "id": "the_straddle",
+      "name": "the Straddle",
+      "alias": "The Straddle"
+    },
+    {
+      "id": "triceps_overhead_extension_with_rope",
+      "name": "Triceps Overhead Extension With Rope",
+      "alias": "Triceps Overhead Extension with Rope"
+    },
+    {
+      "id": "vbar_pullup",
+      "name": "V-Bar Pull-up",
+      "alias": "V-Bar Pullup"
+    },
+    {
+      "id": "weighted_pull_ups",
+      "name": "Weighted Pull-up",
+      "alias": "Weighted Pull Ups"
+    },
+    {
+      "id": "widegrip_pulldown_behind_the_neck",
+      "name": "Wide-Grip Pulldown Behind the Neck",
+      "alias": "Wide-Grip Pulldown Behind The Neck"
+    },
+    {
+      "id": "widegrip_rear_pullup",
+      "name": "Wide-Grip Rear Pull-up",
+      "alias": "Wide-Grip Rear Pull-Up"
+    },
+    {
+      "id": "wrist_rotations_with_straight_bar",
+      "name": "Wrist Rotations With Straight Bar",
+      "alias": "Wrist Rotations with Straight Bar"
+    },
+    {
+      "id": "zercher_squats",
+      "name": "Zercher Squat",
+      "alias": "Zercher Squats"
+    }
+  ],
+  "additions": [
+    {
+      "id": "kettlebell_halo_with_overhead_extension",
+      "name": "Kettlebell Halo with Overhead Extension",
+      "equipment": "Kettlebell",
+      "equipmentDetail": "Kettlebell",
+      "apparatus": [
+        "Kettlebell"
+      ],
+      "category": "strength",
+      "trackingType": "weight_reps",
+      "isBodyweight": false,
+      "requiresExternalLoad": true,
+      "difficulty": "intermediate",
+      "primaryMuscle": "Shoulders",
+      "primaryMuscles": [
+        "Shoulders",
+        "Triceps"
+      ],
+      "secondaryMuscles": [
+        "Traps",
+        "Middle back",
+        "Abdominals"
+      ],
+      "movementPattern": "rotation",
+      "sourceTags": [
+        "source_free_exercise_db"
+      ]
+    },
+    {
+      "id": "kettlebell_overhead_triceps_extension",
+      "name": "Kettlebell Overhead Triceps Extension",
+      "equipment": "Kettlebell",
+      "equipmentDetail": "Kettlebell",
+      "apparatus": [
+        "Kettlebell"
+      ],
+      "category": "strength",
+      "trackingType": "weight_reps",
+      "isBodyweight": false,
+      "requiresExternalLoad": true,
+      "difficulty": "beginner",
+      "primaryMuscle": "Triceps",
+      "primaryMuscles": [
+        "Triceps"
+      ],
+      "secondaryMuscles": [
+        "Shoulders",
+        "Abdominals"
+      ],
+      "movementPattern": "push",
+      "sourceTags": [
+        "source_free_exercise_db"
+      ]
+    }
+  ]
+}

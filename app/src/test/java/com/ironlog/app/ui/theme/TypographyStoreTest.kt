@@ -26,7 +26,7 @@ class TypographyStoreTest {
     @Test fun `invalid updates normalize before saving`() {
         val storage = MemoryStorage()
         TypographyStore(storage).update(TypographySelection("bad", TypographyPreset.LIGHT))
-        assertEquals("lexend" to "light", storage.values)
+        assertEquals("inter" to "light", storage.values)
     }
 
     @Test fun `reset persists the original typography`() {

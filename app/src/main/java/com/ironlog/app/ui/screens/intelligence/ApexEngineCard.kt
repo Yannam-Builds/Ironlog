@@ -28,7 +28,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,29 +45,14 @@ import com.ironlog.app.ui.model.UiPlanDay
 import com.ironlog.app.ui.theme.IronLogRadius
 import com.ironlog.app.ui.theme.IronLogType
 import com.valentinilk.shimmer.shimmer
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import androidx.compose.runtime.mutableIntStateOf
 
 // ── Process-scoped insight cache ──────────────────────────────────────────────
-// Survives navigation (cache lives as long as the process). Cleared when the
-// most-recent workout or resolved progression-policy context changes.
+// Bounded cache survives navigation; the full request context separates entries.
 
-private object ApexCache {
-    private var seenWorkoutId: String? = null
-    private val store = mutableMapOf<ApexTab, String>()
-
-    fun invalidateIfNewWorkout(workoutId: String?) {
-        if (workoutId != seenWorkoutId) {
-            store.clear()
-            seenWorkoutId = workoutId
-        }
-    }
-
-    operator fun get(tab: ApexTab): String? = store[tab]
-    operator fun set(tab: ApexTab, value: String) { store[tab] = value }
-    fun remove(tab: ApexTab) { store.remove(tab) }
-}
-
-// ── Insight tab model ─────────────────────────────────────────────────────────
+private val ApexCache = InsightTextCache()
 
 private enum class ApexTab(val label: String, val eyebrow: String) {
     RECOVERY   ("Recovery",   "TODAY'S RECOMMENDATION"),
@@ -96,29 +80,31 @@ fun ApexEngineCard(
 ) {
     val c = useTheme()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val weightUnit = insightWeightUnit()
+    var retryGeneration by remember { mutableIntStateOf(0) }
 
     var activeTab by remember { mutableStateOf(ApexTab.RECOVERY) }
     var isLoading by remember { mutableStateOf(false) }
     var currentText by remember { mutableStateOf<String?>(null) }
     var availability by remember { mutableStateOf<NanoAvailability?>(null) }
 
-    // Policy changes must never replay an explanation generated under stale guardrails.
-    val insightContextKey = "$lastWorkoutId|${progressionPolicy.id}|${progressionPolicy.source.name}"
-    ApexCache.invalidateIfNewWorkout(insightContextKey)
+    val insightContextKey = remember(lastWorkoutId, history, readiness, activePlanDay, goalMode, weeklyGoalDays, prTrend, progressionPolicy, weightUnit) {
+        insightContextKey(lastWorkoutId, history, readiness.toSortedMap(), activePlanDay, goalMode, weeklyGoalDays, prTrend, progressionPolicy, weightUnit)
+    }
 
     LaunchedEffect(Unit) {
         availability = GeminiNanoEngine.checkAvailability(context)
     }
 
-    LaunchedEffect(activeTab, availability, insightContextKey) {
+    LaunchedEffect(activeTab, availability, insightContextKey, retryGeneration) {
         if (availability != NanoAvailability.SUPPORTED) { isLoading = false; return@LaunchedEffect }
-        val cached = ApexCache[activeTab]
+        val cached = ApexCache[insightContextKey, activeTab.name]
         if (cached != null) { currentText = cached; isLoading = false; return@LaunchedEffect }
         isLoading = true
         currentText = null
-        val result = fetchInsight(context, activeTab, readiness, history, weeklyGoalDays, goalMode, activePlanDay, prTrend, progressionPolicy)
-        ApexCache[activeTab] = result
+        val result = fetchInsight(context, activeTab, readiness, history, weeklyGoalDays, goalMode, activePlanDay, prTrend, progressionPolicy, weightUnit)
+        currentCoroutineContext().ensureActive()
+        ApexCache.put(insightContextKey, activeTab.name, result)
         currentText = result
         isLoading = false
     }
@@ -152,7 +138,7 @@ fun ApexEngineCard(
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
-                    "APEX ENGINE",
+                    "Apex engine",
                     color = c.accent,
                     fontSize = IronLogType.eyebrow.fontSize.sp,
                     fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
@@ -193,7 +179,7 @@ fun ApexEngineCard(
         when {
             availability == NanoAvailability.UNSUPPORTED -> {
                 Text(
-                    "APEX ENGINE is not supported on this device. Switch to Built-in Intelligence below.",
+                    "Gemini Nano is unavailable on this device or runtime. Switch to Built-in Intelligence below.",
                     color = c.muted,
                     fontSize = IronLogType.body.fontSize.sp,
                 )
@@ -243,7 +229,7 @@ fun ApexEngineCard(
                             letterSpacing = 0.8.sp,
                         )
                         Text(
-                            text ?: "",
+                            text?.takeIf { it.isNotBlank() } ?: "Insight unavailable. Tap Regenerate to retry.",
                             color = c.text,
                             fontSize = IronLogType.body.fontSize.sp,
                             lineHeight = IronLogType.body.lineHeight.sp,
@@ -260,15 +246,8 @@ fun ApexEngineCard(
                 Row(
                     Modifier
                         .clickable {
-                            ApexCache.remove(activeTab)
-                            scope.launch {
-                                isLoading = true
-                                currentText = null
-                                val result = fetchInsight(context, activeTab, readiness, history, weeklyGoalDays, goalMode, activePlanDay, prTrend, progressionPolicy)
-                                ApexCache[activeTab] = result
-                                currentText = result
-                                isLoading = false
-                            }
+                            ApexCache.remove(insightContextKey, activeTab.name)
+                            retryGeneration++
                         }
                         .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -322,6 +301,7 @@ private suspend fun fetchInsight(
     activePlanDay: UiPlanDay?,
     prTrend: String,
     progressionPolicy: ResolvedProgressionPolicy,
+    weightUnit: String,
 ): String = when (tab) {
     ApexTab.RECOVERY    -> GeminiNanoEngine.askRecovery(context, readiness)
     ApexTab.SPLIT       -> GeminiNanoEngine.askSplitSuggestion(context, history, weeklyGoalDays, goalMode)
@@ -331,12 +311,13 @@ private suspend fun fetchInsight(
         GeminiNanoEngine.askDayEvaluation(context, dayName, exNames, goalMode)
     }
     ApexTab.PROGRESSION -> {
-        val lastEx = history.firstOrNull()?.exercises?.firstOrNull()
+        val lastEx = history.sortedByDescending { com.ironlog.app.domain.gamification.parseHistoryInstant(it.date) }
+            .firstOrNull()?.exercises?.firstOrNull()
         if (lastEx == null) {
             // No history yet — skip the AI call and surface a clear CTA instead.
             "Log a session to unlock personalised progression advice."
         } else {
-            val bestSet = lastEx.sets.filter { it.type != "warmup" }.maxByOrNull { it.weight }
+            val bestSet = lastEx.sets.filter { com.ironlog.app.domain.training.TrainingSetPolicy.isValidWorkingSet(lastEx, it) }.maxByOrNull { it.weight }
             GeminiNanoEngine.askProgressionExplanation(
                 context,
                 exerciseName = lastEx.name,
@@ -344,6 +325,7 @@ private suspend fun fetchInsight(
                 recentReps = bestSet?.reps?.toInt() ?: 0,
                 trend = prTrend,
                 policy = progressionPolicy,
+                weightUnit = weightUnit,
             )
         }
     }

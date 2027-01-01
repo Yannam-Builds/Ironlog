@@ -1,4 +1,8 @@
-﻿package com.ironlog.app.ui.screens.settings
+package com.ironlog.app.ui.screens.settings
+
+import com.ironlog.app.data.export.readUtf8Document
+import com.ironlog.app.data.export.MAX_JSON_BACKUP_DOCUMENT_BYTES
+import com.ironlog.app.data.export.WorkoutCsvCodec
 
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
@@ -25,6 +29,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.ui.text.style.TextAlign
 import com.ironlog.app.ui.theme.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,12 +45,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.ironlog.app.data.repository.ExerciseRepository
 import com.ironlog.app.data.model.CompletedExerciseInput
 import com.ironlog.app.data.model.CreateCompletedWorkoutInput
 import com.ironlog.app.data.model.SetInput
 import com.ironlog.app.data.objectbox.AppSettingEntity
 import com.ironlog.app.data.objectbox.ObjectBox
-import com.ironlog.app.data.objectbox.WorkoutEntity
 import com.ironlog.app.data.repository.ImportExportRepository
 import com.ironlog.app.data.repository.WorkoutRepository
 import com.ironlog.app.ui.components.ScreenHeader
@@ -54,8 +59,7 @@ import com.ironlog.app.ui.theme.IronLogRadius
 import com.ironlog.app.ui.theme.IronLogType
 import com.ironlog.app.util.FuzzyExerciseMapper
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -79,54 +83,112 @@ fun DataPortabilityScreen(
     onRestoreComplete: () -> Unit = {},
     repo: WorkoutRepository = WorkoutRepository(),
     importExportRepo: ImportExportRepository = ImportExportRepository(),
+    onOpenBackupCenter: (() -> Unit)? = null,
+    onOpenRestoreData: (() -> Unit)? = null,
 ) {
     val c = useTheme()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var selectedSource by remember { mutableStateOf(sourceHint.ifBlank { "ironlog_json" }) }
+    var sourceWeightUnit by remember { mutableStateOf("kg") }
     var pickedFileText by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<CsvPreview?>(null) }
     var status by remember { mutableStateOf("") }
     var isWorking by remember { mutableStateOf(false) }
     var showConfirm by remember { mutableStateOf(false) }
+    val previewRequests = remember { ImportPreviewRequests() }
 
     val importFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch(Dispatchers.IO) {
-            val text = runCatching {
-                ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
-            }.getOrElse { e ->
-                withContext(Dispatchers.Main) { status = "Could not read file: ${e.message}" }
-                return@launch
+        if (uri == null || isWorking) return@rememberLauncherForActivityResult
+        val request = previewRequests.begin(selectedSource, sourceWeightUnit)
+        isWorking = true
+        pickedFileText = ""
+        preview = null
+        status = "Reading file…"
+        scope.launch {
+            try {
+                val (text, pv) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
+                    val text = requireNotNull(ctx.contentResolver.openInputStream(uri)).use {
+                        if (request.source == "ironlog_json") com.ironlog.app.data.export.BackupArchive.readLegacyOrArchive(it)
+                    else readUtf8Document(it, if (request.source.endsWith("_csv")) WorkoutCsvCodec.MAX_BYTES else MAX_JSON_BACKUP_DOCUMENT_BYTES, "Import file")
+                    }
+                    text to buildImportPreview(text, request.source, request.weightUnit)
+                }
+                if (previewRequests.isCurrent(request, selectedSource, sourceWeightUnit)) {
+                    pickedFileText = text; preview = pv; status = ""
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                if (previewRequests.isCurrent(request, selectedSource, sourceWeightUnit)) status = "Could not read file: ${e.message}"
+            } finally {
+                if (previewRequests.owns(request)) isWorking = false
             }
-            val pv = buildImportPreview(text, selectedSource)
-            withContext(Dispatchers.Main) { pickedFileText = text; preview = pv; status = "" }
         }
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 80.dp),
-        verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().background(c.bg).settingsToolInsets(),
+        contentPadding = settingsPagePadding,
+        verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(settingsPageSectionGap),
     ) {
-        item { ScreenHeader(title = "DATA PORTABILITY", onBack = onBack) }
+        item { ScreenHeader(title = "Data portability", onBack = onBack) }
+        if (onOpenBackupCenter != null || onOpenRestoreData != null) item {
+            Card(colors = CardDefaults.cardColors(containerColor = c.card), border = BorderStroke(1.dp, c.cardBorder)) {
+                Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding), verticalArrangement = appSpacedBy(8.dp)) {
+                    Text("Backup & restore", color = c.text, fontWeight = FontWeight.Bold)
+                    Text("Schedule local backups, save an encrypted snapshot to a file, or restore a saved snapshot.", color = c.subtext)
+                    onOpenBackupCenter?.let { open -> Button(onClick = open, enabled = !isWorking) { Text("Open Backup Center", textAlign = TextAlign.Center) } }
+                    onOpenRestoreData?.let { open -> Button(onClick = open, enabled = !isWorking) { Text("Restore encrypted snapshot", textAlign = TextAlign.Center) } }
+                }
+            }
+        }
 
         // ── EXPORT ────────────────────────────────────────────────────────────
         item {
-            Text("EXPORT", color = c.accent, fontSize = IronLogType.eyebrow.fontSize.sp,
+            Text("Export", color = c.accent, fontSize = IronLogType.eyebrow.fontSize.sp,
                 fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = IronLogType.eyebrow.letterSpacing.sp)
         }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = c.card), border = BorderStroke(1.dp, c.cardBorder)) {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = appSpacedBy(10.dp)) {
-                    Text("Share your data as a file. JSON is the full backup; CSV is compatible with spreadsheets.",
+                Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding), verticalArrangement = appSpacedBy(8.dp)) {
+                    Text("Share a backup archive for GPS and training data, JSON for compatibility, or CSV for spreadsheets.",
                         color = c.subtext, fontSize = IronLogType.body.fontSize.sp)
+                    Button(
+                        enabled = !isWorking,
+                        onClick = {
+                            isWorking = true
+                            scope.launch {
+                                try {
+                                    val archive = withContext(Dispatchers.IO) {
+                                        val directory = File(ctx.filesDir, "exports").apply { mkdirs() }
+                                        val output = File(directory, "ironlog_backup_" + java.util.UUID.randomUUID() + ".ironlog")
+                                        try {
+                                            val payload = importExportRepo.exportDatabase()
+                                            output.outputStream().use { com.ironlog.app.data.export.BackupArchive.write(payload, it) }
+                                            output
+                                        } catch (failure: Throwable) {
+                                            output.delete()
+                                            throw failure
+                                        }
+                                    }
+                                    shareFile(ctx, archive, "application/zip")
+                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                    throw cancelled
+                                } catch (failure: Exception) {
+                                    status = "Export failed: " + (failure.message ?: "Could not write archive")
+                                } finally {
+                                    isWorking = false
+                                }
+                            }
+                        },
+                    ) { Text("Share backup archive", textAlign = TextAlign.Center) }
                     Row(horizontalArrangement = appSpacedBy(8.dp)) {
                         Button(
                             onClick = {
                                 isWorking = true
-                                scope.launch(Dispatchers.IO) {
+                                scope.launch(com.ironlog.app.data.objectbox.DatabaseIo) {
                                     val res = runCatching { buildJsonExportFile(ctx, importExportRepo) }
                                     withContext(Dispatchers.Main) {
                                         isWorking = false
@@ -138,11 +200,11 @@ fun DataPortabilityScreen(
                                 }
                             },
                             enabled = !isWorking,
-                        ) { Text("Share JSON") }
+                        ) { Text("Share JSON", textAlign = TextAlign.Center) }
                         Button(
                             onClick = {
                                 isWorking = true
-                                scope.launch(Dispatchers.IO) {
+                                scope.launch(com.ironlog.app.data.objectbox.DatabaseIo) {
                                     val res = runCatching { buildCsvExportFile(ctx, repo) }
                                     withContext(Dispatchers.Main) {
                                         isWorking = false
@@ -154,7 +216,7 @@ fun DataPortabilityScreen(
                                 }
                             },
                             enabled = !isWorking,
-                        ) { Text("Share CSV") }
+                        ) { Text("Share CSV", textAlign = TextAlign.Center) }
                     }
                     Text(
                         "ℹ Progress photos are not included — re-link them manually if restoring to a new device.",
@@ -167,7 +229,7 @@ fun DataPortabilityScreen(
 
         // ── IMPORT ────────────────────────────────────────────────────────────
         item {
-            Text("IMPORT", color = c.accent, fontSize = IronLogType.eyebrow.fontSize.sp,
+            Text("Import", color = c.accent, fontSize = IronLogType.eyebrow.fontSize.sp,
                 fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = IronLogType.eyebrow.letterSpacing.sp)
         }
         item {
@@ -187,9 +249,26 @@ fun DataPortabilityScreen(
                             .clip(RoundedCornerShape(50.dp))
                             .background(if (sel) c.accentSoft else c.card)
                             .border(1.dp, if (sel) c.accentBorder else c.cardBorder, RoundedCornerShape(50.dp))
-                            .clickable { selectedSource = id; preview = null; pickedFileText = "" }
+                            .clickable(enabled = !isWorking) { previewRequests.invalidate(); selectedSource = id; preview = null; pickedFileText = ""; status = "" }
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                     )
+                }
+            }
+        }
+        if (selectedSource.endsWith("_csv")) item {
+            CsvWeightUnitSelector(sourceWeightUnit, !isWorking) { unit ->
+                sourceWeightUnit = unit
+                preview = null
+                val selectedText = pickedFileText
+                val request = previewRequests.begin(selectedSource, unit)
+                if (selectedText.isNotBlank()) {
+                    isWorking = true
+                    scope.launch {
+                        try {
+                            val pv = withContext(com.ironlog.app.data.objectbox.DatabaseIo) { buildImportPreview(selectedText, request.source, request.weightUnit) }
+                            if (previewRequests.isCurrent(request, selectedSource, sourceWeightUnit)) preview = pv
+                        } finally { if (previewRequests.owns(request)) isWorking = false }
+                    }
                 }
             }
         }
@@ -203,14 +282,14 @@ fun DataPortabilityScreen(
                     importFilePicker.launch(mime)
                 },
                 enabled = !isWorking,
-            ) { Text("Pick File") }
+            ) { Text("Pick File", textAlign = TextAlign.Center) }
         }
 
         // Preview card
         preview?.let { pv ->
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = c.card), border = BorderStroke(1.dp, c.cardBorder)) {
-                    Column(Modifier.fillMaxWidth().appPadding(14.dp), verticalArrangement = appSpacedBy(6.dp)) {
+                    Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding), verticalArrangement = appSpacedBy(8.dp)) {
                         Text("Preview", color = c.text, fontSize = IronLogType.section.fontSize.sp, fontWeight = FontWeight.Bold)
                         Text("${pv.validRows} rows ready", color = c.subtext)
                         if (pv.domainCounts.isNotEmpty())
@@ -226,7 +305,7 @@ fun DataPortabilityScreen(
                 Button(
                     onClick = { showConfirm = true },
                     enabled = pv.canImport && !isWorking,
-                ) { Text(if (selectedSource == "ironlog_json") "Restore ${pv.validRows} rows" else "Import ${pv.validRows} rows") }
+                ) { Text(if (selectedSource == "ironlog_json") "Restore ${pv.validRows} rows" else "Import ${pv.validRows} rows", textAlign = TextAlign.Center) }
             }
         }
 
@@ -262,7 +341,7 @@ fun DataPortabilityScreen(
                     val pv = preview ?: return@TextButton
                     val text = pickedFileText
                     val src = selectedSource
-                    scope.launch(Dispatchers.IO) {
+                    scope.launch(com.ironlog.app.data.objectbox.DatabaseIo) {
                         val replaceMode = false
                         val res = runCatching { importText(text, repo, importExportRepo, pv, src, replaceMode) }
                         withContext(Dispatchers.Main) {
@@ -276,9 +355,9 @@ fun DataPortabilityScreen(
                             isWorking = false; preview = null; pickedFileText = ""
                         }
                     }
-                }) { Text(if (selectedSource == "ironlog_json") "Restore" else "Import") }
+                }) { Text(if (selectedSource == "ironlog_json") "Restore" else "Import", textAlign = TextAlign.Center) }
             },
-            dismissButton = { TextButton(onClick = { showConfirm = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { showConfirm = false }) { Text("Cancel", textAlign = TextAlign.Center) } },
         )
     }
 }
@@ -294,7 +373,7 @@ private fun shareFile(context: android.content.Context, file: File, mimeType: St
 }
 
 private suspend fun buildJsonExportFile(context: android.content.Context, importExportRepo: ImportExportRepository): File {
-    val out = importExportRepo.exportDatabase()
+    val out = importExportRepo.exportDatabase(binaryRoutes = false)
     val fn = "ironlog_backup_${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))}.json"
     val dir = File(context.filesDir, "exports").also { it.mkdirs() }
     return File(dir, fn).also {
@@ -305,27 +384,10 @@ private suspend fun buildJsonExportFile(context: android.content.Context, import
 }
 
 private suspend fun buildCsvExportFile(context: android.content.Context, repo: WorkoutRepository): File {
-    val all = repo.getCompletedWorkoutsFlow().firstValue()
-    val sb = StringBuilder("Date,Workout Name,Exercise Name,Set Order,Weight,Reps,RPE,Distance,Seconds,Notes,Workout Notes\n")
-    val exNameByUid = com.ironlog.app.data.objectbox.ObjectBox.store
-        .boxFor(com.ironlog.app.data.objectbox.ExerciseEntity::class.java)
-        .all.associate { it.uid to it.name }
-    all.forEach { w ->
-        val detail = repo.getWorkoutDetailSnapshot(w.uid)
-        val date = runCatching {
-            java.time.Instant.ofEpochMilli(w.startedAt).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
-        }.getOrElse { "" }
-        detail.exercises.forEach { we ->
-            detail.sets.filter { it.workoutExerciseUid == we.uid }.forEach { s ->
-                sb.append(listOf(date, w.name.csvSafe(), (exNameByUid[we.exerciseUid].orEmpty()).csvSafe(),
-                    s.setIndex.toString(), s.weight.toString(), s.reps.toString(),
-                    (s.rpe ?: "").toString(), "", "", "", w.notes.orEmpty().csvSafe()).joinToString(",")).append("\n")
-            }
-        }
-    }
-    val fn = "ironlog_export_${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))}.csv"
-    val dir = File(context.filesDir, "exports").also { it.mkdirs() }
-    return File(dir, fn).also { it.writeText(sb.toString()) }
+    val csv = WorkoutCsvCodec.encode(repo.completedHistorySnapshot())
+    val filename = "ironlog_export_${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))}.csv"
+    val directory = File(context.cacheDir, "exports").also { it.mkdirs() }
+    return File(directory, filename).also { it.writeText(csv) }
 }
 
 internal data class CsvPreview(
@@ -335,14 +397,15 @@ internal data class CsvPreview(
     val domainCounts: Map<String, Int> = emptyMap(),
     val warnings: List<String> = emptyList(),
     val backupPreview: Boolean = false,
+    val sourceWeightUnit: String = "kg",
 )
 
-internal fun buildImportPreview(text: String, sourceHint: String): CsvPreview {
+internal fun buildImportPreview(text: String, sourceHint: String, sourceWeightUnit: String = "kg"): CsvPreview {
     return when (sourceHint.lowercase()) {
         "ironlog_json" -> buildIronlogBackupPreview(text)
         "openweight_json" -> buildOpenWeightPreview(text)
-        "hevy_csv" -> buildHevyPreview(text)
-        else -> buildStrongPreview(text)
+        "hevy_csv" -> buildWorkoutCsvPreview(text, sourceWeightUnit)
+        else -> buildWorkoutCsvPreview(text, sourceWeightUnit)
     }
 }
 
@@ -350,21 +413,26 @@ private fun buildIronlogBackupPreview(text: String): CsvPreview {
     val repo = ImportExportRepository()
     val p = repo.previewImportPayload(text)
     if (!p.valid) return CsvPreview(0, emptyList(), p.reason ?: "Invalid backup")
-    val totalRows = p.counts.exercises +
-        p.counts.exerciseMuscles +
-        p.counts.plans +
-        p.counts.planDays +
-        p.counts.planExercises +
-        p.counts.workouts +
-        p.counts.workoutExercises +
-        p.counts.sets +
-        p.counts.bodyMeasurements +
-        p.counts.progressPhotos +
-        p.counts.settings +
-        p.counts.athleteCalibrations +
-        p.counts.gamificationProfiles +
-        p.counts.ironLedgerEvents
-    
+    val totalRows = listOf(
+        p.counts.exercises,
+        p.counts.exerciseMuscles,
+        p.counts.plans,
+        p.counts.planDays,
+        p.counts.planExercises,
+        p.counts.workouts,
+        p.counts.workoutExercises,
+        p.counts.sets,
+        p.counts.bodyMeasurements,
+        p.counts.progressPhotos,
+        p.counts.settings,
+        p.counts.athleteCalibrations,
+        p.counts.gamificationProfiles,
+        p.counts.ironLedgerEvents,
+        p.counts.cardioSessions,
+        p.counts.cardioPoints,
+        p.counts.cardioEvents,
+    ).sum()
+
     return CsvPreview(
         validRows = totalRows,
         backupPreview = true,
@@ -375,6 +443,8 @@ private fun buildIronlogBackupPreview(text: String): CsvPreview {
             "workouts" to p.counts.workouts,
             "sets" to p.counts.sets,
             "body" to p.counts.bodyMeasurements,
+            "cardio activities" to p.counts.cardioSessions,
+            "GPS points" to p.counts.cardioPoints,
             "custom_exercises" to p.customExercises.size,
             "progress_photos" to p.counts.progressPhotos,
             "settings" to p.counts.settings,
@@ -386,67 +456,15 @@ private fun buildIronlogBackupPreview(text: String): CsvPreview {
     )
 }
 
-private fun buildStrongPreview(text: String): CsvPreview {
-    val rows = text.lines().map { it.trim() }.filter { it.isNotBlank() }
-    if (rows.isEmpty()) return CsvPreview(0, emptyList(), null)
-    val header = rows.first().lowercase().replace(" ", "")
-    val expectedCurrent = listOf("date", "workout", "exerciseuid", "weight", "reps")
-    val expectedRn = listOf("date", "workoutname", "exercisename", "weight", "reps")
-    if (!expectedCurrent.all { header.contains(it) } && !expectedRn.all { header.contains(it) }) {
-        return CsvPreview(0, emptyList(), "Header must contain: date, workout, exercise, weight, reps")
-    }
-    val data = rows.drop(1)
-    var valid = 0
-    val workoutKeys = linkedSetOf<String>()
-    val exerciseKeys = linkedSetOf<String>()
-    val samples = mutableListOf<String>()
-    data.forEach { line ->
-        val p = parseCsvLine(line)
-        val dateOk = parseDateToMillis(p.getOrNull(0).orEmpty()) != null
-        val weight = p.getOrNull(4)?.toDoubleOrNull() ?: p.getOrNull(3)?.toDoubleOrNull()
-        val reps = p.getOrNull(5)?.toDoubleOrNull() ?: p.getOrNull(4)?.toDoubleOrNull()
-        if (p.size >= 5 && dateOk && weight != null && reps != null) {
-            valid++
-            val workoutName = p.getOrNull(1).orEmpty()
-            val exercise = p.getOrNull(2).orEmpty()
-            workoutKeys += "${p.getOrNull(0)}|$workoutName"
-            exerciseKeys += "$workoutName|$exercise"
-            if (samples.size < 3) samples += "$exercise - $weight x $reps"
-        }
-    }
-    return CsvPreview(
-        validRows = valid,
-        samples = samples,
-        error = if (valid == 0) "No valid rows found." else null,
-        domainCounts = mapOf("workouts" to workoutKeys.size, "exercises" to exerciseKeys.size, "sets" to valid),
-    )
-}
-
-private fun buildHevyPreview(text: String): CsvPreview {
-    val rows = text.lines().map { it.trim() }.filter { it.isNotBlank() }
-    if (rows.isEmpty()) return CsvPreview(0, emptyList(), null)
-    val header = rows.first().lowercase().replace(" ", "")
-    val expected = listOf("date", "exercise", "weight", "reps")
-    if (!expected.all { header.contains(it) }) return CsvPreview(0, emptyList(), "Hevy CSV header must contain: date, exercise, weight, reps")
-    var valid = 0
-    val workoutKeys = linkedSetOf<String>()
-    val exerciseKeys = linkedSetOf<String>()
-    val samples = mutableListOf<String>()
-    rows.drop(1).forEach { line ->
-        val p = parseCsvLine(line)
-        if (p.size >= 4 && p[0].isNotBlank() && p[2].toDoubleOrNull() != null && p[3].toDoubleOrNull() != null) {
-            valid++
-            workoutKeys += p[0]
-            exerciseKeys += "${p[0]}|${p[1]}"
-            if (samples.size < 3) samples += "${p[1]} - ${p[2]} x ${p[3]}"
-        }
-    }
-    return CsvPreview(
-        validRows = valid,
-        samples = samples,
-        error = if (valid == 0) "No valid Hevy rows found." else null,
-        domainCounts = mapOf("workouts" to workoutKeys.size, "exercises" to exerciseKeys.size, "sets" to valid),
-    )
+private fun buildWorkoutCsvPreview(text: String, weightUnit: String): CsvPreview = try {
+    val rows = WorkoutCsvCodec.parse(text, weightUnit).rows
+    CsvPreview(rows.size, rows.take(3).map { "${it.exerciseName} - ${it.weight} x ${it.reps}" },
+        if (rows.isEmpty()) "No performed sets found." else null,
+        domainCounts = mapOf("workouts" to rows.map { it.sessionKey }.distinct().size,
+            "exercises" to rows.map { "${it.sessionKey}|${it.exerciseRowKey ?: it.exerciseName}" }.distinct().size,
+            "sets" to rows.size), sourceWeightUnit = weightUnit)
+} catch (error: IllegalArgumentException) {
+    CsvPreview(0, emptyList(), error.message ?: "Invalid CSV", sourceWeightUnit = weightUnit)
 }
 
 private fun buildOpenWeightPreview(text: String): CsvPreview {
@@ -486,7 +504,9 @@ private fun buildOpenWeightPreview(text: String): CsvPreview {
 }
 
 internal suspend fun importText(text: String, repo: WorkoutRepository, importExportRepo: ImportExportRepository, preview: CsvPreview, sourceHint: String, replaceMode: Boolean): Int {
-    if (replaceMode && sourceHint.lowercase() != "ironlog_json") repo.clearCompletedWorkouts()
+    require(!replaceMode || sourceHint.equals("ironlog_json", true)) {
+        "CSV and third-party imports append history. Use a full IronLog backup for replacement."
+    }
     val imported = when (sourceHint.lowercase()) {
         "ironlog_json" -> importIronlogBackup(text, importExportRepo, replaceMode)
         "openweight_json" -> importOpenWeight(text, repo, preview)
@@ -527,130 +547,36 @@ private suspend fun importIronlogBackup(text: String, importExportRepo: ImportEx
 internal val CsvPreview.canImport: Boolean
     get() = error == null && (validRows > 0 || backupPreview)
 
-private suspend fun importStrong(text: String, repo: WorkoutRepository, preview: CsvPreview): Int {
-    require(preview.error == null) { preview.error ?: "Invalid CSV" }
-    val rows = text.lines().map { it.trim() }.filter { it.isNotBlank() }
-    if (rows.size <= 1) return 0
-    val headerCols = parseCsvLine(rows.first()).map { it.trim().lowercase().replace(" ", "") }
-    fun idx(vararg names: String): Int = headerCols.indexOfFirst { col -> names.any { col.contains(it) } }
-    val dateIdx = idx("date", "start_time", "start")
-    val workoutIdx = idx("workoutname", "workout")
-    val exerciseIdx = idx("exercisename", "exerciseuid", "exercise")
-    val weightIdx = idx("weight")
-    val repsIdx = idx("reps", "rep")
-    val rpeIdx = idx("rpe")
-    val notesIdx = idx("notes")
-    val workoutNotesIdx = idx("workoutnotes")
-    val allExercises = com.ironlog.app.data.objectbox.ObjectBox.store.boxFor(com.ironlog.app.data.objectbox.ExerciseEntity::class.java).all
-    val mapper = FuzzyExerciseMapper(allExercises)
+private suspend fun importStrong(text: String, repo: WorkoutRepository, preview: CsvPreview): Int = importWorkoutCsv(text, repo, preview)
 
-    data class StrongRow(
-        val dateMillis: Long,
-        val workoutName: String,
-        val exUid: String,
-        val weight: Double,
-        val reps: Double,
-        val restSeconds: Int,
-        val rpe: Double?,
-        val note: String?,
-        val workoutNote: String?,
-    )
-    val parsed = rows.drop(1).mapNotNull { line ->
-        val p = parseCsvLine(line)
-        if (p.size < 5) return@mapNotNull null
-        val dateMillis = parseDateToMillis(p.getOrNull(dateIdx).orEmpty()) ?: return@mapNotNull null
-        val workoutName = p.getOrNull(workoutIdx).orEmpty().ifBlank { "Imported Workout" }
-        val exUid = p.getOrNull(exerciseIdx).orEmpty().ifBlank { return@mapNotNull null }
-        val weight = p.getOrNull(weightIdx).orEmpty().toDoubleOrNull() ?: return@mapNotNull null
-        val reps = p.getOrNull(repsIdx).orEmpty().toDoubleOrNull() ?: return@mapNotNull null
-        val restSeconds = 0
-        val rpe = if (rpeIdx >= 0) p.getOrNull(rpeIdx)?.toDoubleOrNull() else null
-        val note = if (notesIdx >= 0) p.getOrNull(notesIdx)?.takeIf { it.isNotBlank() } else null
-        val workoutNote = if (workoutNotesIdx >= 0) p.getOrNull(workoutNotesIdx)?.takeIf { it.isNotBlank() } else null
-        StrongRow(dateMillis, workoutName, exUid, weight, reps, restSeconds, rpe, note, workoutNote)
-    }
-    val grouped = parsed.groupBy { "${it.dateMillis}|${it.workoutName}" }
-    var imported = 0
-    grouped.values.forEach { group ->
-        val first = group.firstOrNull() ?: return@forEach
-        val exercises = group
-            .groupBy { it.exUid }
-            .map { (exUid, sets) ->
-                val looksLikeUid = exUid.contains("-") && exUid.length >= 12
-                val matchedId = mapper.match(exUid)
-                CompletedExerciseInput(
-                    exerciseId = matchedId ?: if (looksLikeUid) exUid else null,
-                    name = if (matchedId != null || looksLikeUid) null else exUid,
-                    note = sets.firstNotNullOfOrNull { it.note },
-                    sets = sets.map { SetInput(weight = it.weight, reps = it.reps, restSeconds = it.restSeconds, rpe = it.rpe) },
-                )
-            }
-        if (exercises.isEmpty()) return@forEach
-        repo.createCompletedWorkout(
-            CreateCompletedWorkoutInput(
-                name = first.workoutName,
-                startedAt = first.dateMillis,
-                durationSeconds = 1800,
-                notes = first.workoutNote,
-                exerciseData = exercises,
-                imported = true,
-            ),
-        )
-        imported++
-    }
-    return imported
+private suspend fun importHevy(text: String, repo: WorkoutRepository, preview: CsvPreview): Int = importWorkoutCsv(text, repo, preview)
+
+private suspend fun importWorkoutCsv(text: String, repo: WorkoutRepository, preview: CsvPreview): Int {
+    require(preview.canImport) { preview.error ?: "No valid performed sets." }
+    val rows = WorkoutCsvCodec.parse(text, preview.sourceWeightUnit).rows
+    val catalog = ExerciseRepository().getEntitySnapshot()
+    return repo.createCompletedWorkouts(buildWorkoutCsvInputs(rows, catalog)).size
 }
 
-private suspend fun importHevy(text: String, repo: WorkoutRepository, preview: CsvPreview): Int {
-    require(preview.error == null) { preview.error ?: "Invalid Hevy CSV" }
-    val rows = text.lines().map { it.trim() }.filter { it.isNotBlank() }
-    if (rows.size <= 1) return 0
-    val headerCols = parseCsvLine(rows.first()).map { it.trim().lowercase() }
-    fun idx(vararg names: String): Int = headerCols.indexOfFirst { col -> names.any { col.contains(it) } }
-    val dateIdx = idx("date", "start_time", "start")
-    val nameIdx = idx("exercise", "exercise_name", "name")
-    val weightIdx = idx("weight", "kg", "lbs")
-    val repsIdx = idx("reps", "rep")
-    if (nameIdx < 0 || weightIdx < 0 || repsIdx < 0) return 0
-    val allExercises = com.ironlog.app.data.objectbox.ObjectBox.store.boxFor(com.ironlog.app.data.objectbox.ExerciseEntity::class.java).all
-    val mapper = FuzzyExerciseMapper(allExercises)
-
-    data class HevyRow(val dayKey: String, val exerciseName: String, val weight: Double, val reps: Double)
-    val parsed = rows.drop(1).mapNotNull { line ->
-        val p = parseCsvLine(line)
-        val ex = p.getOrNull(nameIdx)?.ifBlank { null } ?: return@mapNotNull null
-        val weight = p.getOrNull(weightIdx)?.toDoubleOrNull() ?: return@mapNotNull null
-        val reps = p.getOrNull(repsIdx)?.toDoubleOrNull() ?: return@mapNotNull null
-        val dayRaw = if (dateIdx >= 0) p.getOrNull(dateIdx).orEmpty() else ""
-        val dayKey = if (dayRaw.isNotBlank()) dayRaw.take(10) else java.time.LocalDate.now().toString()
-        HevyRow(dayKey, ex, weight, reps)
-    }
-    val grouped = parsed.groupBy { it.dayKey }
-    var imported = 0
-    grouped.values.forEach { group ->
-        val exercises = group.groupBy { it.exerciseName }.map { (name, sets) ->
-            val matchedId = mapper.match(name)
-            CompletedExerciseInput(
-                exerciseId = matchedId,
-                name = if (matchedId != null) null else name,
-                sets = sets.map { SetInput(weight = it.weight, reps = it.reps, restSeconds = 90) },
-            )
+internal fun buildWorkoutCsvInputs(
+    rows: List<com.ironlog.app.data.export.WorkoutCsvRow>,
+    catalog: List<com.ironlog.app.data.objectbox.ExerciseEntity>,
+): List<CreateCompletedWorkoutInput> {
+    val byId = catalog.associateBy { it.uid }
+    val mapper = FuzzyExerciseMapper(catalog)
+    return rows.groupBy { it.sessionKey }.values.map { session ->
+        val first = session.first()
+        val exercises = session.groupBy { "${it.exerciseRowKey ?: it.exerciseId ?: it.exerciseName}|${it.trackingType}" }.values.map { sets ->
+            val row = sets.first()
+            val matchedId = row.exerciseId?.takeIf { it in byId } ?: mapper.match(row.exerciseName)
+            CompletedExerciseInput(exerciseId = matchedId, name = row.exerciseName,
+                trackingType = row.trackingType, note = row.exerciseNote,
+                sets = sets.map { SetInput(weight = it.weight, reps = it.reps, type = it.type,
+                    restSeconds = it.restSeconds, rpe = it.rpe, rir = it.rir, notes = it.note) })
         }
-        if (exercises.isEmpty()) return@forEach
-        val startedAt = runCatching { java.time.LocalDate.parse(group.first().dayKey).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() }
-            .getOrElse { System.currentTimeMillis() }
-        repo.createCompletedWorkout(
-            CreateCompletedWorkoutInput(
-                name = "Hevy Import",
-                startedAt = startedAt,
-                durationSeconds = 1800,
-                exerciseData = exercises,
-                imported = true,
-            ),
-        )
-        imported++
+        CreateCompletedWorkoutInput(name = first.workoutName, startedAt = first.startedAt,
+            durationSeconds = first.durationSeconds, notes = first.workoutNote, exerciseData = exercises, imported = true)
     }
-    return imported
 }
 
 private suspend fun importOpenWeight(text: String, repo: WorkoutRepository, preview: CsvPreview): Int {
@@ -658,7 +584,7 @@ private suspend fun importOpenWeight(text: String, repo: WorkoutRepository, prev
     val payload = JSONObject(text)
     val workouts = payload.optJSONArray("workouts") ?: return 0
     var imported = 0
-    val allExercises = com.ironlog.app.data.objectbox.ObjectBox.store.boxFor(com.ironlog.app.data.objectbox.ExerciseEntity::class.java).all
+    val allExercises = ExerciseRepository().getEntitySnapshot()
     val mapper = FuzzyExerciseMapper(allExercises)
     for (i in 0 until workouts.length()) {
         val w = workouts.optJSONObject(i) ?: continue
@@ -698,58 +624,6 @@ private suspend fun importOpenWeight(text: String, repo: WorkoutRepository, prev
         imported++
     }
     return imported
-}
-
-private suspend fun Flow<List<WorkoutEntity>>.firstValue(): List<WorkoutEntity> =
-    withContext(Dispatchers.IO) { this@firstValue.first() }
-
-private fun String.csvSafe(): String {
-    val escaped = replace("\"", "\"\"")
-    return "\"$escaped\""
-}
-
-private fun parseDateToMillis(raw: String): Long? {
-    val value = raw.trim()
-    if (value.isBlank()) return null
-    value.toLongOrNull()?.let { return it }
-    runCatching { return java.time.Instant.parse(value).toEpochMilli() }
-    runCatching {
-        val d = java.time.LocalDate.parse(value)
-        return d.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-    }
-    runCatching {
-        val dt = java.time.LocalDateTime.parse(value)
-        return dt.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-    }
-    return null
-}
-
-private fun parseCsvLine(line: String): List<String> {
-    val out = mutableListOf<String>()
-    val sb = StringBuilder()
-    var inQuotes = false
-    var i = 0
-    while (i < line.length) {
-        val ch = line[i]
-        when {
-            ch == '"' -> {
-                if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
-                    sb.append('"')
-                    i++
-                } else {
-                    inQuotes = !inQuotes
-                }
-            }
-            ch == ',' && !inQuotes -> {
-                out += sb.toString().trim()
-                sb.clear()
-            }
-            else -> sb.append(ch)
-        }
-        i++
-    }
-    out += sb.toString().trim()
-    return out
 }
 
 private fun JSONArray.collectIds(field: String): Set<String> {

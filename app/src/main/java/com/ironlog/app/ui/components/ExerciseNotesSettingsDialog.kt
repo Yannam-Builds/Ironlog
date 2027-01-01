@@ -107,17 +107,17 @@ fun ExerciseNotesSettingsDialog(
                             strokeWidth = 2.dp,
                         )
                     } else {
-                        Text("DELETE", color = c.onDanger, fontWeight = FontWeight.Bold)
+                        Text("Delete", color = c.onDanger, fontWeight = FontWeight.Bold)
                     }
                 }
             } else {
-                TextButton(onClick = onDismiss) { Text("DONE", color = c.accent) }
+                TextButton(onClick = onDismiss) { Text("Done", color = c.accent) }
             }
         },
         dismissButton = {
             if (confirmingDelete) {
                 TextButton(onClick = { confirmingDelete = false }, enabled = !isDeleting) {
-                    Text("CANCEL", color = c.muted)
+                    Text("Cancel", color = c.muted)
                 }
             }
         },

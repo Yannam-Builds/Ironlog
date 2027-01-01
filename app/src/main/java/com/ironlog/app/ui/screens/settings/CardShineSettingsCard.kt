@@ -44,7 +44,7 @@ fun CardShineSettingsCard(store: CardShineStore = CardShineRuntime.store(LocalCo
         Row(
             Modifier.fillMaxWidth().heightIn(min = 64.dp)
                 .toggleable(value = enabled, enabled = !saving, role = Role.Switch, onValueChange = ::save)
-                .appPadding(vertical = 12.dp),
+                .appPadding(vertical = settingsOptionPadding),
             horizontalArrangement = appSpacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

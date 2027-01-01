@@ -1,5 +1,6 @@
 package com.ironlog.app.services
 
+import androidx.core.net.toUri
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -44,8 +45,9 @@ object NotificationActionRouter {
     object Actions {
         const val SKIP_REST = "ironlog.skip_rest"
         const val ADD_30S = "ironlog.add_30s"
-        /** Internal UI command; never exposed as a reusable notification PendingIntent. */
+        /** Shade controls require the originating durable rest revision. */
         const val PAUSE_REST = "ironlog.pause_rest"
+        const val RESUME_REST = "ironlog.resume_rest"
         const val FINISH_WORKOUT = "ironlog.finish_workout"
         /** Internal inbox event: the receiver already changed the authoritative rest deadline. */
         const val REST_STATE_CHANGED = "ironlog.rest_state_changed"
@@ -426,7 +428,7 @@ object WorkoutNotificationBridge {
             restCompleteRequestCode(workoutId),
             Intent(context, NotificationEntryActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                data = Uri.parse("ironlog://workout/${Uri.encode(workoutId)}/rest-complete")
+                data = "ironlog://workout/${Uri.encode(workoutId)}/rest-complete".toUri()
                 putExtra(NotificationEntryActivity.EXTRA_NAVIGATE_TO_WORKOUT, true)
                 putExtra(NotificationEntryActivity.EXTRA_WORKOUT_ID, workoutId)
             },
@@ -449,7 +451,6 @@ object WorkoutNotificationBridge {
         3_151 + workoutId.hashCode().and(0x3fff)
 
     fun ensureReminderChannel(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java)
         if (manager.getNotificationChannel(REMINDER_CHANNEL_ID) == null) {
             manager.createNotificationChannel(
@@ -465,7 +466,6 @@ object WorkoutNotificationBridge {
     }
 
     fun ensureRestCompleteChannel(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(NotificationManager::class.java)
         if (manager.getNotificationChannel(REST_COMPLETE_CHANNEL_ID) == null) {
             manager.createNotificationChannel(
@@ -508,12 +508,10 @@ object WorkoutNotificationBridge {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
             return DeliveryBlock(NotificationDeliveryResult.PERMISSION_DENIED, "permission_denied")
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = context.getSystemService(NotificationManager::class.java)
-                .getNotificationChannel(channelId)
-            if (channel?.importance == NotificationManager.IMPORTANCE_NONE) {
-                return DeliveryBlock(NotificationDeliveryResult.CHANNEL_BLOCKED, "channel_blocked")
-            }
+        val channel = context.getSystemService(NotificationManager::class.java)
+            .getNotificationChannel(channelId)
+        if (channel?.importance == NotificationManager.IMPORTANCE_NONE) {
+            return DeliveryBlock(NotificationDeliveryResult.CHANNEL_BLOCKED, "channel_blocked")
         }
         if (includeQuietHours && isInQuietHours(settingsBox)) {
             return DeliveryBlock(NotificationDeliveryResult.QUIET_HOURS, "quiet_hours")

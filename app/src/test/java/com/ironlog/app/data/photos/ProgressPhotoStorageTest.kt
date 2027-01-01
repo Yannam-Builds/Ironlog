@@ -144,6 +144,15 @@ class ProgressPhotoStorageTest {
         assertTrue(unknown.exists())
     }
 
+    @Test fun `camera UUID orphans are removed but referenced captures are retained`() {
+        val files = temporary.newFolder("camera-files")
+        val old = photoFile(files, "progress_12345678-1234-1234-1234-123456789abc.jpg").apply { setLastModified(1L) }
+        val used = photoFile(files, "progress_87654321-1234-1234-1234-123456789abc.jpg").apply { setLastModified(1L) }
+        ProgressPhotoStorage(files, authority).reconcileOrphans(listOf(used.toURI().toString()), 2L)
+        assertFalse(old.exists())
+        assertTrue(used.exists())
+    }
+
     private fun photoFile(files: File, name: String): File =
         File(File(files, "progress_photos").apply { mkdirs() }, name).apply { writeText("disposable image") }
 

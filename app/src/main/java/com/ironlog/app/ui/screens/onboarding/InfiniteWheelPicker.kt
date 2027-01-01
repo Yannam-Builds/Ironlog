@@ -1,5 +1,6 @@
 package com.ironlog.app.ui.screens.onboarding
 
+import com.ironlog.app.ui.context.useTheme
 import com.ironlog.app.ui.theme.appGapDp
 import com.ironlog.app.ui.theme.appPadding
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -102,8 +103,8 @@ fun InfiniteNumberWheelSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = OnboardingConfig.surfaceDark,
-        contentColor = OnboardingConfig.textPrimary,
+        containerColor = useTheme().card,
+        contentColor = useTheme().text,
     ) {
         Row(
             modifier = Modifier
@@ -120,7 +121,7 @@ fun InfiniteNumberWheelSheet(
             ) {
                 Text(
                     "Cancel",
-                    color = OnboardingConfig.textMuted,
+                    color = useTheme().subtext,
                     maxLines = headerSpec.actionMaxLines,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
@@ -128,7 +129,7 @@ fun InfiniteNumberWheelSheet(
             }
             Text(
                 title,
-                color = OnboardingConfig.textPrimary,
+                color = useTheme().text,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
@@ -148,8 +149,8 @@ fun InfiniteNumberWheelSheet(
             ) {
                 Text(
                     "Done",
-                    color = OnboardingConfig.accentBlue,
-                    fontWeight = FontWeight.ExtraBold,
+                    color = useTheme().accent,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = headerSpec.actionMaxLines,
                     softWrap = false,
                     overflow = TextOverflow.Ellipsis,
@@ -168,7 +169,7 @@ fun InfiniteNumberWheelSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(rowHeight)
-                    .background(OnboardingConfig.surfaceRaised, RoundedCornerShape(16.dp)),
+                    .background(useTheme().surface, RoundedCornerShape(16.dp)),
             )
 
             LazyColumn(
@@ -220,7 +221,7 @@ fun InfiniteNumberWheelSheet(
                     ) {
                         Text(
                             labelFor(values[index]),
-                            color = if (active) OnboardingConfig.textPrimary else OnboardingConfig.textMuted,
+                            color = if (active) useTheme().text else useTheme().subtext,
                             fontSize = if (active) 27.sp else 19.sp,
                             fontWeight = if (active) FontWeight.Black else FontWeight.Medium,
                             textAlign = TextAlign.Center,
@@ -237,10 +238,10 @@ fun InfiniteNumberWheelSheet(
                     .matchParentSize()
                     .background(
                         Brush.verticalGradient(
-                            0f to OnboardingConfig.surfaceDark,
+                            0f to useTheme().card,
                             0.24f to Color.Transparent,
                             0.76f to Color.Transparent,
-                            1f to OnboardingConfig.surfaceDark,
+                            1f to useTheme().card,
                         ),
                     ),
             )
@@ -249,7 +250,7 @@ fun InfiniteNumberWheelSheet(
         Text(
             "Swipe to adjust · values snap to center",
             modifier = Modifier.fillMaxWidth().appPadding(top = 10.dp),
-            color = OnboardingConfig.textFaint,
+            color = useTheme().muted,
             fontSize = 12.sp,
             textAlign = TextAlign.Center,
         )

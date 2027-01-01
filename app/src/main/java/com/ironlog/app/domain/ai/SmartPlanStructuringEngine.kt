@@ -32,51 +32,23 @@ object SmartPlanStructuringEngine {
         val byId = library.associateBy { it.id }
         val byName = library.associateBy { normalizeExerciseNameKey(it.name) }
 
-        var warmupAdds = 0
         var supersetAdds = 0
         var restAdjustments = 0
         val notes = mutableListOf<String>()
         val goal = plan.goal.orEmpty().trim().lowercase()
 
         val newDays = plan.days.map { day ->
-            val baseRows = day.exercises.toMutableList()
-            val withWarmups = mutableListOf<PlanExerciseInput>()
-            val warmedCompounds = mutableSetOf<String>()
-
-            baseRows.forEach { row ->
+            // Workout warmup sets are configured at workout time; keep authored rows intact.
+            val normalizedRows = day.exercises.map { row ->
                 val profile = resolveProfile(row, byId, byName)
-                val key = row.exerciseId ?: normalizeExerciseNameKey(row.name.orEmpty())
-                val isCompound = isCompound(profile)
-                val isWarmup = row.isWarmup == true
-                val isTime = isTimeBased(profile, row)
-
-                if (isCompound && !isWarmup && !isTime && !warmedCompounds.contains(key)) {
-                    val hasWarmupAlready = baseRows.any { candidate ->
-                        (candidate.exerciseId == row.exerciseId || normalizeExerciseNameKey(candidate.name.orEmpty()) == normalizeExerciseNameKey(row.name.orEmpty())) &&
-                            candidate.isWarmup == true
-                    }
-                    if (!hasWarmupAlready) {
-                        withWarmups += row.copy(
-                            sets = 2,
-                            reps = "5",
-                            restSeconds = if (goal.contains("strength")) 90 else 60,
-                            supersetGroup = null,
-                            isWarmup = true,
-                            notes = mergeNote(row.notes, "Ramp-up warmup · light load, then moderate load · stop well before fatigue"),
-                        )
-                        warmupAdds++
-                    }
-                    warmedCompounds += key
-                }
-
                 val normalizedRest = normalizeRest(row, profile, goal)
                 if (normalizedRest != (row.restSeconds ?: 0)) {
                     restAdjustments++
                 }
-                withWarmups += row.copy(restSeconds = normalizedRest)
+                row.copy(restSeconds = normalizedRest)
             }
 
-            val (withSupersets, daySupersetAdds) = applySupersetSuggestions(withWarmups, byId, byName)
+            val (withSupersets, daySupersetAdds) = applySupersetSuggestions(normalizedRows, byId, byName)
             supersetAdds += daySupersetAdds
 
             FullPlanDay(
@@ -86,14 +58,13 @@ object SmartPlanStructuringEngine {
             )
         }
 
-        if (warmupAdds > 0) notes += "Auto-added $warmupAdds warmup row(s) for first heavy compounds."
         if (supersetAdds > 0) notes += "Suggested supersets for $supersetAdds exercise row(s)."
         if (restAdjustments > 0) notes += "Normalized rest on $restAdjustments row(s) for better pacing."
 
         return SmartPlanStructuringResult(
             plan = plan.copy(days = newDays),
             notes = notes,
-            insertedWarmupRows = warmupAdds,
+            insertedWarmupRows = 0,
             suggestedSupersetRows = supersetAdds,
             adjustedRestRows = restAdjustments,
         )
@@ -213,12 +184,5 @@ object SmartPlanStructuringEngine {
         val ints = Regex("\\d+").findAll(src).map { it.value.toIntOrNull() ?: 0 }.toList()
         if (ints.isEmpty()) return 0
         return max(0, ints.minOrNull() ?: 0)
-    }
-
-    private fun mergeNote(current: String?, extra: String): String {
-        val base = current.orEmpty().trim()
-        if (base.isBlank()) return extra
-        if (base.contains(extra, ignoreCase = true)) return base
-        return "$base | $extra"
     }
 }

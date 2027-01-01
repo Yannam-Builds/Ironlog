@@ -42,7 +42,9 @@ class LiquidGlassNavigationTest {
     })
     private val tabs = listOf("Home", "Plans", "Log", "Stats", "Settings")
     private var enabled by mutableStateOf(false)
+    private var graphicsEnabled by mutableStateOf(true)
     private var selected by mutableIntStateOf(0)
+    private var compact by mutableStateOf(false)
     private var palette by mutableStateOf("dark")
     private var width by mutableIntStateOf(320)
     private var scale by mutableFloatStateOf(1f)
@@ -91,6 +93,41 @@ class LiquidGlassNavigationTest {
         assertArrayEquals("Off restores original pixels", original, pixels())
     }
 
+    @Test fun batteryRenderingUsesSolidPixelsAndPreservesTabInteractionAndGeometry() {
+        compose.mainClock.autoAdvance = false
+        render()
+        for (theme in listOf("dark", "light")) {
+            compose.runOnIdle { palette = theme; enabled = false; graphicsEnabled = true; selected = 0 }
+            compose.mainClock.advanceTimeBy(2_000)
+            val solidPixels = pixels()
+            val solidBounds = bounds()
+            compose.runOnIdle { enabled = true; graphicsEnabled = false }
+            compose.mainClock.advanceTimeBy(2_000)
+            compose.onNodeWithTag("liquid-glass-background").assertDoesNotExist()
+            assertArrayEquals("Battery must use the glass-disabled pixels: $theme", solidPixels, pixels())
+            assertEquals("Battery must preserve solid bar bounds: $theme", solidBounds, bounds())
+            for (index in tabs.indices) {
+                compose.onNodeWithTag("nav-tab-$index").performClick()
+                compose.mainClock.advanceTimeBy(2_000)
+                compose.onNodeWithTag("nav-tab-$index").assertIsSelected()
+                compose.runOnIdle { assertEquals(index, selected); assertEquals(0, backgroundClicks) }
+                val batteryBounds = bounds()
+                val batteryPixels = pixels()
+                compose.runOnIdle { enabled = false; graphicsEnabled = true }
+                compose.mainClock.advanceTimeBy(2_000)
+                assertEquals("Battery must preserve selected-tab geometry: $theme/$index", batteryBounds, bounds())
+                assertArrayEquals("Battery must match the selected solid bar: $theme/$index", batteryPixels, pixels())
+                compose.runOnIdle { enabled = true; graphicsEnabled = false }
+                compose.mainClock.advanceTimeBy(2_000)
+            }
+            val batteryBounds = bounds()
+            compose.runOnIdle { graphicsEnabled = true }
+            compose.mainClock.advanceTimeBy(2_000)
+            compose.onNodeWithTag("liquid-glass-background").assertExists()
+            assertEquals("Returning to Balanced must preserve geometry: $theme", batteryBounds, bounds())
+        }
+    }
+
     @Test fun iconsRemain21dpAndTabsBlockUnderlyingClicks() {
         enabled = true
         render()
@@ -104,6 +141,28 @@ class LiquidGlassNavigationTest {
         }
         compose.runOnIdle { palette = "light" }
         capture("glass-navigation-light.png")
+    }
+
+    @Test fun compactBarKeepsTabNamesAndTouchTargets() {
+        enabled = true
+        render()
+        val expandedGlass = compose.onNodeWithTag("liquid-glass-background").getUnclippedBoundsInRoot()
+        compose.runOnIdle { compact = true }
+        compose.waitForIdle()
+        val compactGlass = compose.onNodeWithTag("liquid-glass-background").getUnclippedBoundsInRoot()
+        assertTrue(compactGlass.right - compactGlass.left < expandedGlass.right - expandedGlass.left)
+        assertEquals(48f, (compactGlass.bottom - compactGlass.top).value, .5f)
+        for ((index, name) in tabs.withIndex()) {
+            compose.onNodeWithText(name, useUnmergedTree = true).assertDoesNotExist()
+            compose.onNodeWithContentDescription(name, useUnmergedTree = true).assertIsDisplayed()
+            val target = compose.onNodeWithTag("nav-tab-$index")
+            val bounds = target.getUnclippedBoundsInRoot()
+            assertTrue((bounds.right - bounds.left).value >= 47.5f)
+            assertEquals(64f, (bounds.bottom - bounds.top).value, .5f)
+            target.performTouchInput { click() }.assertIsSelected()
+        }
+        compose.runOnIdle { compact = false }
+        compose.onNodeWithText("Home", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test fun shaderCompilesOnSupportedEmulator() {
@@ -184,7 +243,8 @@ class LiquidGlassNavigationTest {
                                 topLeft = Offset(i * size.width / 12, 0f), size = Size(size.width / 24, size.height))
                         }
                         IronLogTabBar(selected, { selected = it }, haze,
-                            Modifier.align(Alignment.Center).padding(horizontal = 16.dp).testTag("navigation"))
+                            Modifier.align(Alignment.Center).padding(horizontal = 16.dp).testTag("navigation"),
+                            graphicsEnabled = graphicsEnabled, compact = compact)
                     }
                 } }
             }

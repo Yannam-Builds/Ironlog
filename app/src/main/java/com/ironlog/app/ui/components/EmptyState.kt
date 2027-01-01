@@ -49,13 +49,13 @@ fun EmptyState(
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = appSpacedBy(10.dp),
+            verticalArrangement = appSpacedBy(8.dp),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = c.muted,
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(32.dp),
             )
             Text(
                 headline,
@@ -66,7 +66,7 @@ fun EmptyState(
             )
             Text(
                 body,
-                color = c.muted,
+                color = c.subtext,
                 fontSize = IronLogType.body.fontSize.sp,
                 textAlign = TextAlign.Center,
             )
@@ -74,7 +74,7 @@ fun EmptyState(
                 Spacer(Modifier.height(appGapDp(4.dp)))
                 Button(
                     onClick = onCta,
-                    colors = ButtonDefaults.buttonColors(containerColor = c.accent),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.textOnAccent),
                 ) {
                     Text(
                         ctaLabel,

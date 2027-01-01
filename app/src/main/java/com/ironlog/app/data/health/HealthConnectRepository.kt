@@ -71,7 +71,9 @@ class HealthConnectRepository(private val context: Context) {
                 ReadRecordsRequest(SleepSessionRecord::class, timeRange),
             )
             result.records.maxByOrNull { it.endTime }?.let { session ->
-                Duration.between(session.startTime, session.endTime).toMinutes() / 60.0
+                stagedSleepHours(session.startTime, session.endTime, session.stages.map {
+                    SleepStageInterval(it.startTime, it.endTime, it.stage)
+                })
             }
         }.onFailure { Timber.w(it, "HealthConnect: readBiometricSnapshot sleepHours failed") }
             .getOrNull()
@@ -98,4 +100,31 @@ class HealthConnectRepository(private val context: Context) {
             hrvRmssd = hrv,
         ).validatedForDisplay()
     }
+}
+
+internal data class SleepStageInterval(val start: Instant, val end: Instant, val stage: Int)
+
+/** Unknown or uncovered time is not claimed as sleep. Awake intervals win conflicting stages. */
+internal fun stagedSleepHours(start: Instant, end: Instant, stages: List<SleepStageInterval>): Double? {
+    if (!end.isAfter(start)) return null
+    val awakeTypes = setOf(SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_OUT_OF_BED,
+        SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED)
+    val asleepTypes = setOf(SleepSessionRecord.STAGE_TYPE_SLEEPING, SleepSessionRecord.STAGE_TYPE_LIGHT,
+        SleepSessionRecord.STAGE_TYPE_DEEP, SleepSessionRecord.STAGE_TYPE_REM)
+    val clipped = stages.mapNotNull {
+        val from = maxOf(start, it.start)
+        val until = minOf(end, it.end)
+        if (until.isAfter(from)) SleepStageInterval(from, until, it.stage) else null
+    }
+    val boundaries = (listOf(start, end) + clipped.flatMap { listOf(it.start, it.end) }).distinct().sorted()
+    var asleepMillis = 0L
+    for ((from, until) in boundaries.zipWithNext()) {
+        val covering = clipped.filter { it.start <= from && it.end >= until }
+        when {
+            covering.any { it.stage in awakeTypes } -> Unit
+            covering.any { it.stage in asleepTypes } -> asleepMillis += Duration.between(from, until).toMillis()
+            else -> return null
+        }
+    }
+    return asleepMillis / 3_600_000.0
 }

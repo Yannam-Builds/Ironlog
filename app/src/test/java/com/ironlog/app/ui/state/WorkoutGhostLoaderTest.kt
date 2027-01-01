@@ -9,6 +9,30 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class WorkoutGhostLoaderTest {
+    @Test fun `late same-day response cannot overwrite any-workout scope`() = runTest {
+        val released = CompletableDeferred<Unit>()
+        val context = com.ironlog.app.domain.training.PreviousPerformanceContext("bench", "monday",
+            com.ironlog.app.domain.training.TrackingMode.LOAD_REPS, "barbell")
+        var current = listOf(GhostLoadTarget("row", "bench", context,
+            com.ironlog.app.domain.training.PreviousPerformanceScope.SAME_PLAN_DAY))
+        var published = emptyMap<Int, GhostData>()
+        val loader = WorkoutGhostLoader(this, { null }, { it == current }, { published = it },
+            loadTarget = { target ->
+                if (target.historyScope == com.ironlog.app.domain.training.PreviousPerformanceScope.SAME_PLAN_DAY)
+                    withContext(NonCancellable) { released.await(); GhostData(date = "monday") }
+                else GhostData(date = "thursday")
+            })
+        loader.load(current)
+        runCurrent()
+        current = listOf(current.single().copy(historyScope = com.ironlog.app.domain.training.PreviousPerformanceScope.ANY_WORKOUT))
+        loader.load(current)
+        runCurrent()
+        assertEquals("thursday", published[0]?.date)
+        released.complete(Unit)
+        runCurrent()
+        assertEquals("thursday", published[0]?.date)
+    }
+
     @Test fun `replacement with no history clears prior exercise ghost`() = runTest {
         var current = listOf(GhostLoadTarget("row", "A"))
         var published = emptyMap<Int, GhostData>()

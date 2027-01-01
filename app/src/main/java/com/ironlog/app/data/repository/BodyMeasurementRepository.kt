@@ -33,7 +33,7 @@ class BodyMeasurementRepository(
     fun getCurrentBodyweightKgFlow() = currentAthleteBodyweightKgFlow(store)
 
     suspend fun addBodyMeasurement(input: BodyMeasurementInput = BodyMeasurementInput()): BodyMeasurementEntity =
-        withContext(Dispatchers.IO) {
+        withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
             input.bodyweight?.let {
                 require(isCanonicalAthleteBodyweightKg(it)) { "bodyweight must be finite and in (0, 1000] kg" }
             }
@@ -59,7 +59,7 @@ class BodyMeasurementRepository(
         }
 
     suspend fun updateBodyMeasurement(slug: String, input: BodyMeasurementInput = BodyMeasurementInput()): BodyMeasurementEntity =
-        withContext(Dispatchers.IO) {
+        withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
             input.bodyweight?.let {
                 require(isCanonicalAthleteBodyweightKg(it)) { "bodyweight must be finite and in (0, 1000] kg" }
             }
@@ -84,7 +84,7 @@ class BodyMeasurementRepository(
             }
         }
 
-    suspend fun deleteBodyMeasurement(slug: String) = withContext(Dispatchers.IO) {
+    suspend fun deleteBodyMeasurement(slug: String) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         store.runInTx {
             val row = bodyBox.query(BodyMeasurementEntity_.uid.equal(slug)).build().use { it.findFirst() }
                 ?: return@runInTx
@@ -99,7 +99,19 @@ class BodyMeasurementRepository(
         }
     }
 
-    suspend fun getCurrentBodyweightKg(): Double? = withContext(Dispatchers.IO) {
+    /** Removing a weight must not erase measurements captured in the same imported entry. */
+    suspend fun deleteBodyWeightOnly(slug: String) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
+        store.runInTx {
+            val row = bodyBox.query(BodyMeasurementEntity_.uid.equal(slug)).build().use { it.findFirst() } ?: return@runInTx
+            if (row.bodyweight == null) return@runInTx
+            row.bodyweight = null
+            if (listOf(row.waist, row.chest, row.arm, row.thigh).all { it == null } && row.notes.isBlank()) bodyBox.remove(row)
+            else { row.updatedAt = System.currentTimeMillis(); bodyBox.put(row) }
+            syncCurrentAthleteBodyweightFromHistoryInTransaction(store, clearWhenNoHistory = true, nowMs = System.currentTimeMillis())
+        }
+    }
+
+    suspend fun getCurrentBodyweightKg(): Double? = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         store.callInReadTx { currentAthleteBodyweightKg(store) }
     }
 
@@ -107,7 +119,7 @@ class BodyMeasurementRepository(
     suspend fun getLatestBodyweight(): Double? = getCurrentBodyweightKg()
 
     /** Returns the date of the latest body weight entry as a formatted string (e.g. "May 3"). */
-    suspend fun getLatestBodyweightDate(): String? = withContext(Dispatchers.IO) {
+    suspend fun getLatestBodyweightDate(): String? = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         bodyBox.query().orderDesc(BodyMeasurementEntity_.measuredAt).build().use { query ->
             query.find().firstOrNull { (it.bodyweight ?: 0.0) > 0.0 }?.measuredAt?.let { ms ->
                 java.time.Instant.ofEpochMilli(ms)
@@ -118,7 +130,7 @@ class BodyMeasurementRepository(
     }
 
     /** Returns the delta in kg between the most recent entry and the entry closest to 7 days ago. Null if <2 entries. */
-    suspend fun getWeeklyBodyweightDelta(): Double? = withContext(Dispatchers.IO) {
+    suspend fun getWeeklyBodyweightDelta(): Double? = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         val entries = bodyBox.query().orderDesc(BodyMeasurementEntity_.measuredAt).build().use { q ->
             q.find().filter { (it.bodyweight ?: 0.0) > 0.0 }
         }

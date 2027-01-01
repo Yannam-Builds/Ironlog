@@ -7,6 +7,8 @@ import java.time.ZoneId
 import kotlin.math.ln
 import kotlin.math.roundToInt
 
+internal fun fastestPositiveMileTime(times: Sequence<Int>): Int = times.filter { it > 0 }.minOrNull() ?: 0
+
 const val ONBOARDING_BASELINE_EVENT_ID = "onboarding:baseline:v1"
 const val ONBOARDING_BASELINE_PROVENANCE = "onboarding_self_report"
 const val ONBOARDING_BASELINE_FORMULA =

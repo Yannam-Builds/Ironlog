@@ -7,6 +7,31 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RecoveryEvidenceTest {
+    @Test fun `chest and abdominal overlays retain duplicate named exercise rows and their set counts`() {
+        for (muscles in listOf(mapOf("upperChest" to .5, "lowerChest" to .5),
+            mapOf("upperAbs" to .5, "lowerAbs" to .5))) {
+            val region = if (muscles.keys.first().contains("Chest")) "chest" else "abs"
+            val rows = listOf(1, 3).mapIndexed { index, count -> HistoryExercise(
+                id = "row-$index", name = "Repeated movement", trackingType = "weight_reps",
+                muscleContributions = muscles,
+                sets = List(count) { HistoryExerciseSet(weight = 30.0, reps = 8.0) }) }
+            val result = RecoveryReadinessEngine.snapshot(listOf(HistoryEntry("session", "2026-09-01T09:00:00Z", exercises = rows)), nowEpochMs = now)
+            val evidence = result.bodyWorkloadEvidence.getValue(region)
+            assertEquals(listOf(1, 3), evidence.map { it.workingSets })
+            evidence.forEach { assertEquals(1.0, it.contribution, 1e-12) }
+        }
+    }
+
+    @Test fun `blank imported history identities retain separate deterministic overlay evidence`() {
+        val exercise = HistoryExercise(name = "Repeated chest", trackingType = "weight_reps",
+            muscleContributions = mapOf("midChest" to 1.0),
+            sets = listOf(HistoryExerciseSet(weight = 30.0, reps = 8.0)))
+        val history = List(2) { HistoryEntry("", "2026-09-01T09:00:00Z", exercises = listOf(exercise, exercise.copy(sets = List(3) { exercise.sets.first() }))) }
+        val first = RecoveryReadinessEngine.snapshot(history, nowEpochMs = now)
+        assertEquals(listOf(1, 3, 1, 3), first.bodyWorkloadEvidence.getValue("chest").map { it.workingSets })
+        assertEquals(first, RecoveryReadinessEngine.snapshot(history, nowEpochMs = now))
+    }
+
     @Test fun `single mapped fatigued region is not described as most recovered`() {
         val advice = RecoveryReadinessEngine.suggestions(mapOf("Push" to .4)).joinToString(" ")
         assertFalse(advice.contains("most recovered"))

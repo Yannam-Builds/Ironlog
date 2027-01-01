@@ -31,6 +31,7 @@ internal data class WorkoutTimerDeadline(
 internal data class WorkoutPersistedRestState(
     val deadline: WorkoutTimerDeadline? = null,
     val pausedRemainingMs: Long = 0L,
+    val revision: String = "",
 )
 
 /** Pure timer math plus the Android clock snapshot used by the workout notification. */
@@ -90,6 +91,7 @@ internal object WorkoutTimerSettingKeys {
     const val REST_END_ELAPSED_MS = "active_workout_rest_end_elapsed_ms"
     const val REST_BOOT_COUNT = "active_workout_rest_boot_count"
     const val REST_PAUSED_REMAINING_MS = "active_workout_rest_paused_remaining_ms"
+    const val REST_REVISION = "active_workout_rest_revision"
     const val START_WALL_MS = "active_workout_start_ms"
     const val START_ELAPSED_MS = "active_workout_start_elapsed_ms"
     const val START_BOOT_COUNT = "active_workout_start_boot_count"
@@ -98,7 +100,7 @@ internal object WorkoutTimerSettingKeys {
 /**
  * Chooses the next useful foreground-service wake-up. With no rest, Android's chronometer draws
  * elapsed workout time so only a coarse ownership check is needed. During rest, wake only for a
- * 30-second milestone, the final five-second haptics, or completion.
+ * final three-second haptics or completion, with bounded ownership checks throughout.
  */
 internal fun workoutNotificationUpdaterDelayMs(
     restRemainingMs: Long?,
@@ -107,15 +109,8 @@ internal fun workoutNotificationUpdaterDelayMs(
     val ownershipDelay = ownershipRemainingMs.coerceIn(100L, 30_000L)
     val remaining = restRemainingMs ?: return ownershipDelay
     if (remaining <= 0L) return minOf(ownershipDelay, 100L)
-    val seconds = ((remaining + 999L) / 1_000L).coerceAtLeast(1L)
-    val restDelay = when {
-        seconds <= 5L -> remaining - (seconds - 1L) * 1_000L
-        seconds <= 30L -> remaining - 5_000L
-        else -> {
-            val nextThirtySecondMilestone = ((seconds - 1L) / 30L) * 30L
-            remaining - nextThirtySecondMilestone * 1_000L
-        }
-    }.coerceAtLeast(100L)
+    val restDelay = if (remaining > 3_000L) remaining - 3_000L
+        else remaining - ((remaining - 1L) / 1_000L) * 1_000L
     return minOf(ownershipDelay, restDelay)
 }
 

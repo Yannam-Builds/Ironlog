@@ -1,5 +1,6 @@
 package com.ironlog.app.ui.theme
 
+import androidx.core.content.edit
 import android.content.Context
 import androidx.compose.runtime.staticCompositionLocalOf
 
@@ -24,10 +25,10 @@ object TypographyRuntime {
                     .commit()
                 if (!saved) {
                     // commit updates SharedPreferences memory even when disk fails; restore that cache too.
-                    preferences.edit()
-                        .putString(AppearancePreferenceKeys.FONT_ID, before.fontId)
-                        .putString(AppearancePreferenceKeys.TYPOGRAPHY_PRESET_ID, before.preset.id)
-                        .apply()
+                    preferences.edit {
+                        putString(AppearancePreferenceKeys.FONT_ID, before.fontId)
+                        putString(AppearancePreferenceKeys.TYPOGRAPHY_PRESET_ID, before.preset.id)
+                    }
                     error("Typography could not be saved. Please try again.")
                 }
             }

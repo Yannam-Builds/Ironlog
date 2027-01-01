@@ -22,11 +22,19 @@ class HistoryRepository(private val boxStore: BoxStore? = null) {
     private val workoutExerciseBox get() = store.boxFor(WorkoutExerciseEntity::class.java)
     private val workoutSetBox get() = store.boxFor(WorkoutSetEntity::class.java)
 
-    suspend fun completedSnapshot(): List<HistoryEntry> = withContext(Dispatchers.IO) { completedSnapshotBlocking() }
+    suspend fun completedSnapshot(): List<HistoryEntry> = withContext(com.ironlog.app.data.objectbox.DatabaseIo) { completedSnapshotBlocking() }
+
+    /** Optimistic, lossless update; never delete/recreate a completed workout. */
+    suspend fun updateCompletedWorkout(expected: HistoryEntry, replacement: HistoryEntry) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
+        applyCompletedWorkoutEdit(store, expected, replacement)
+    }
 
     /** The caller may use this inside its transaction; no dispatcher switch or independent write occurs. */
-    fun completedSnapshotBlocking(): List<HistoryEntry> = store.callInReadTx {
-        val workouts = workoutBox.query(WorkoutEntity_.status.equal("completed")).build().use { it.find() }
+    fun completedSnapshotBlocking(includeActiveWorkoutUid: String? = null): List<HistoryEntry> = store.callInReadTx {
+        val workouts = workoutBox.query(WorkoutEntity_.status.equal("completed")).build().use { it.find() }.toMutableList()
+        includeActiveWorkoutUid?.let { uid ->
+            workoutBox.query(WorkoutEntity_.uid.equal(uid).and(WorkoutEntity_.status.equal("active"))).build().use { it.findFirst() }?.let(workouts::add)
+        }
         if (workouts.isEmpty()) return@callInReadTx emptyList()
         val links = workoutExerciseBox.query(WorkoutExerciseEntity_.workoutUid.oneOf(workouts.map { it.uid }.toTypedArray()))
             .build().use { it.find() }
@@ -38,7 +46,7 @@ class HistoryRepository(private val boxStore: BoxStore? = null) {
             .query(ExerciseEntity_.uid.oneOf(exerciseIds)).build().use { it.find() }
         val muscles = if (exerciseIds.isEmpty()) emptyList() else store.boxFor(ExerciseMuscleEntity::class.java)
             .query(ExerciseMuscleEntity_.exerciseUid.oneOf(exerciseIds)).build().use { it.find() }
-        projectHistory(workouts, links, sets, exercises, muscles)
+        projectHistory(workouts, links, sets, exercises, muscles, includeActiveWorkoutUid)
     }
 
     suspend fun updateWorkout(
@@ -49,11 +57,10 @@ class HistoryRepository(private val boxStore: BoxStore? = null) {
         updateRating: Boolean = false,
         notes: String? = null,
         updateNotes: Boolean = false,
-    ): WorkoutEntity = withContext(Dispatchers.IO) {
+    ): WorkoutEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         val row = workoutBox.query(WorkoutEntity_.uid.equal(uid)).build().use { it.findFirst() }
             ?: error("Workout not found: $uid")
-        startedAt?.let { row.startedAt = it }
-        durationSeconds?.let { row.durationSeconds = kotlin.math.max(0, it) }
+        row.editTiming(startedAt, durationSeconds)
         if (updateRating) row.rating = rating
         if (updateNotes) row.notes = notes
         row.updatedAt = System.currentTimeMillis()
@@ -61,11 +68,11 @@ class HistoryRepository(private val boxStore: BoxStore? = null) {
         row
     }
 
-    suspend fun deleteWorkout(uid: String) = withContext(Dispatchers.IO) {
+    suspend fun deleteWorkout(uid: String) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         deleteWorkoutsBlocking(listOf(uid))
     }
 
-    suspend fun deleteWorkouts(ids: List<String>) = withContext(Dispatchers.IO) {
+    suspend fun deleteWorkouts(ids: List<String>) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         deleteWorkoutsBlocking(ids)
     }
 

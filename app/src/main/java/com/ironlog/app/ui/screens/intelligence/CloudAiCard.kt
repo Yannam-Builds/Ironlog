@@ -1,6 +1,7 @@
 ﻿package com.ironlog.app.ui.screens.intelligence
 
 import com.ironlog.app.ui.theme.appPadding
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ironlog.app.ui.theme.appSpacedBy
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -28,7 +29,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,29 +46,14 @@ import com.ironlog.app.ui.model.UiPlanDay
 import com.ironlog.app.ui.theme.IronLogRadius
 import com.ironlog.app.ui.theme.IronLogType
 import com.valentinilk.shimmer.shimmer
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import androidx.compose.runtime.mutableIntStateOf
 
 // ── Process-scoped insight cache ──────────────────────────────────────────────
-// Survives navigation (cache lives as long as the process). Cleared when the
-// most-recent workout or resolved progression-policy context changes.
+// Bounded cache survives navigation; the full request context separates entries.
 
-private object CloudAiCache {
-    private var seenWorkoutId: String? = null
-    private val store = mutableMapOf<CloudTab, String>()
-
-    fun invalidateIfNewWorkout(workoutId: String?) {
-        if (workoutId != seenWorkoutId) {
-            store.clear()
-            seenWorkoutId = workoutId
-        }
-    }
-
-    operator fun get(tab: CloudTab): String? = store[tab]
-    operator fun set(tab: CloudTab, value: String) { store[tab] = value }
-    fun remove(tab: CloudTab) { store.remove(tab) }
-}
-
-// ── Insight tab model ─────────────────────────────────────────────────────────
+private val CloudAiCache = InsightTextCache()
 
 private enum class CloudTab(val label: String, val eyebrow: String) {
     RECOVERY   ("Recovery",  "TODAY'S RECOMMENDATION"),
@@ -101,23 +86,25 @@ fun CloudAiCard(
 ) {
     val c = useTheme()
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val weightUnit = insightWeightUnit()
+    var retryGeneration by remember { mutableIntStateOf(0) }
 
     // Load the API key for the active provider — lives in EncryptedSharedPreferences, not ViewModel state.
-    val apiKey = remember(providerPreset) { CloudAiKeyStore.load(context, providerPreset) }
+    val credentialRevision by CloudAiKeyStore.revision.collectAsStateWithLifecycle()
+    val apiKey = remember(credentialRevision, providerPreset, baseUrl) { CloudAiKeyStore.load(context, providerPreset, baseUrl) }
     val configured = apiKey.isNotBlank() && baseUrl.isNotBlank() && modelName.isNotBlank()
 
     var activeTab by remember { mutableStateOf(CloudTab.RECOVERY) }
     var isLoading by remember { mutableStateOf(false) }
     var currentText by remember { mutableStateOf<String?>(null) }
 
-    // Policy changes must never replay an explanation generated under stale guardrails.
-    val insightContextKey = "$lastWorkoutId|${progressionPolicy.id}|${progressionPolicy.source.name}"
-    CloudAiCache.invalidateIfNewWorkout(insightContextKey)
+    val insightContextKey = remember(lastWorkoutId, history, readiness, activePlanDay, goalMode, weeklyGoalDays, prTrend, progressionPolicy, weightUnit, providerPreset, baseUrl, apiFormat, modelName, apiKey) {
+        insightContextKey(lastWorkoutId, history, readiness.toSortedMap(), activePlanDay, goalMode, weeklyGoalDays, prTrend, progressionPolicy, weightUnit, providerPreset, baseUrl, apiFormat, modelName, apiKey)
+    }
 
-    LaunchedEffect(activeTab, insightContextKey) {
+    LaunchedEffect(activeTab, insightContextKey, configured, retryGeneration) {
         if (!configured) { isLoading = false; return@LaunchedEffect }
-        val cached = CloudAiCache[activeTab]
+        val cached = CloudAiCache[insightContextKey, activeTab.name]
         if (cached != null) { currentText = cached; isLoading = false; return@LaunchedEffect }
         isLoading = true
         currentText = null
@@ -127,8 +114,10 @@ fun CloudAiCard(
             readiness = readiness, history = history, weeklyGoalDays = weeklyGoalDays,
             goalMode = goalMode, activePlanDay = activePlanDay, prTrend = prTrend,
             progressionPolicy = progressionPolicy,
+            weightUnit = weightUnit,
         )
-        CloudAiCache[activeTab] = result
+        currentCoroutineContext().ensureActive()
+        CloudAiCache.put(insightContextKey, activeTab.name, result)
         currentText = result
         isLoading = false
     }
@@ -222,7 +211,7 @@ fun CloudAiCard(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.8.sp,
                         )
-                        Text(text ?: "", color = c.text, fontSize = IronLogType.body.fontSize.sp, lineHeight = IronLogType.body.lineHeight.sp)
+                        Text(text?.takeIf { it.isNotBlank() } ?: "Insight unavailable. Tap Regenerate to retry.", color = c.text, fontSize = IronLogType.body.fontSize.sp, lineHeight = IronLogType.body.lineHeight.sp)
                         if (activeTab == CloudTab.PROGRESSION) {
                             Text(
                                 "${progressionPolicy.label} · ${progressionPolicy.source.label}",
@@ -235,21 +224,8 @@ fun CloudAiCard(
                 Row(
                     Modifier
                         .clickable {
-                            CloudAiCache.remove(activeTab)
-                            scope.launch {
-                                isLoading = true
-                                currentText = null
-                                val result = fetchCloudInsight(
-                                    tab = activeTab,
-                                    baseUrl = baseUrl, apiKey = apiKey, modelName = modelName, apiFormat = apiFormat,
-                                    readiness = readiness, history = history, weeklyGoalDays = weeklyGoalDays,
-                                    goalMode = goalMode, activePlanDay = activePlanDay, prTrend = prTrend,
-                                    progressionPolicy = progressionPolicy,
-                                )
-                                CloudAiCache[activeTab] = result
-                                currentText = result
-                                isLoading = false
-                            }
+                            CloudAiCache.remove(insightContextKey, activeTab.name)
+                            retryGeneration++
                         }
                         .padding(vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -302,6 +278,7 @@ private suspend fun fetchCloudInsight(
     activePlanDay: UiPlanDay?,
     prTrend: String,
     progressionPolicy: ResolvedProgressionPolicy,
+    weightUnit: String,
 ): String = when (tab) {
     CloudTab.RECOVERY    -> CloudAiEngine.askRecovery(baseUrl, apiKey, modelName, apiFormat, readiness)
     CloudTab.SPLIT       -> CloudAiEngine.askSplitSuggestion(baseUrl, apiKey, modelName, apiFormat, history, weeklyGoalDays, goalMode)
@@ -311,11 +288,12 @@ private suspend fun fetchCloudInsight(
         CloudAiEngine.askDayEvaluation(baseUrl, apiKey, modelName, apiFormat, dayName, exNames, goalMode)
     }
     CloudTab.PROGRESSION -> {
-        val lastEx = history.firstOrNull()?.exercises?.firstOrNull()
+        val lastEx = history.sortedByDescending { com.ironlog.app.domain.gamification.parseHistoryInstant(it.date) }
+            .firstOrNull()?.exercises?.firstOrNull()
         if (lastEx == null) {
             "Log a session to unlock personalised progression advice."
         } else {
-            val bestSet = lastEx.sets.filter { it.type != "warmup" }.maxByOrNull { it.weight }
+            val bestSet = lastEx.sets.filter { com.ironlog.app.domain.training.TrainingSetPolicy.isValidWorkingSet(lastEx, it) }.maxByOrNull { it.weight }
             CloudAiEngine.askProgressionExplanation(
                 baseUrl, apiKey, modelName, apiFormat,
                 exerciseName = lastEx.name,
@@ -323,6 +301,7 @@ private suspend fun fetchCloudInsight(
                 recentReps = bestSet?.reps?.toInt() ?: 0,
                 trend = prTrend,
                 policy = progressionPolicy,
+                weightUnit = weightUnit,
             )
         }
     }

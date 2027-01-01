@@ -3,6 +3,7 @@
     android:minWidth="220dp"
     android:minHeight="220dp"
     android:updatePeriodMillis="1800000"
+    android:previewImage="@drawable/widget_preview_warroom"
     android:initialLayout="@layout/glance_default_loading_layout"
     android:resizeMode="horizontal|vertical"
     android:widgetCategory="home_screen" />

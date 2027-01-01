@@ -56,7 +56,7 @@ class BodyMeasurementsViewModel(
 
     fun add(input: BodyMeasurementInput) = viewModelScope.launch { addAndAwait(input) }
     fun update(id: String, input: BodyMeasurementInput) = viewModelScope.launch { repository.updateBodyMeasurement(id, input) }
-    fun remove(id: String) = viewModelScope.launch { removeAndAwait(id) }
+    fun remove(id: String) = viewModelScope.launch { repository.deleteBodyMeasurement(id) }
 
     /** Awaitable variants for UI mutations that must run follow-up work only after persistence. */
     suspend fun addAndAwait(input: BodyMeasurementInput) {
@@ -64,7 +64,7 @@ class BodyMeasurementsViewModel(
     }
 
     suspend fun removeAndAwait(id: String) {
-        repository.deleteBodyMeasurement(id)
+        repository.deleteBodyWeightOnly(id)
     }
 }
 

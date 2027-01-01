@@ -1,6 +1,8 @@
 package com.ironlog.app.domain.intelligence
 
+import com.ironlog.app.util.commitChecked
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,29 +35,35 @@ object CloudAiKeyStore {
     )
 
     private fun keyFor(provider: String) = "api_key_${provider.ifBlank { "custom" }}"
+    private fun endpointFor(provider: String) = "endpoint_${provider.ifBlank { "custom" }}"
 
-    /** Stores the API key for [provider] encrypted on-device. */
-    @Synchronized
-    fun save(context: Context, provider: String, key: String) {
+    /** Saves the key only after the user confirms the provider address in Settings or onboarding. */
+    fun save(context: Context, provider: String, baseUrl: String, key: String) {
         val normalized = key.trim()
         require(normalized.isNotEmpty()) { "API key cannot be blank" }
+        require(runCatching { CloudAiEngine.validatedProviderUrl(baseUrl, "models") }.isSuccess) { "Invalid Cloud AI server URL" }
+        storeCredential(context, provider, CloudAiCredential(normalized, normalizeCloudEndpoint(baseUrl)))
+    }
+
+    @Synchronized
+    internal fun storeCredential(context: Context, provider: String, credential: CloudAiCredential?) {
         val committed = runCatching {
-            prefs(context).edit().putString(keyFor(provider), normalized).remove(KEY_LEGACY).commit()
+            writeCredential(prefs(context), provider, credential)
         }.getOrElse { throw IllegalStateException("Could not store the API key securely", it) }
         check(committed) { "Could not store the API key securely" }
         changes.update { it + 1 }
     }
 
-    /**
-     * Returns the stored API key for [provider], or "" if not set.
-     * Legacy keys are migrated once at startup to their recorded provider, never used as fallback.
-     */
-    fun load(context: Context, provider: String): String {
-        val p = runCatching { prefs(context) }.getOrNull() ?: return ""
-        val providerKey = runCatching { p.getString(keyFor(provider), "") ?: "" }.getOrDefault("")
-        if (providerKey.isNotBlank()) return providerKey.trim()
-        return ""
-    }
+    /** Legacy keys have no confirmed endpoint and cannot authorize a request. */
+    fun load(context: Context, provider: String, baseUrl: String): String =
+        savedCredential(context, provider)?.keyFor(baseUrl).orEmpty()
+
+    @Synchronized
+    internal fun savedCredential(context: Context, provider: String): CloudAiCredential? = runCatching {
+        val p = prefs(context)
+        val key = p.getString(keyFor(provider), "").orEmpty().trim()
+        key.takeIf(String::isNotEmpty)?.let { CloudAiCredential(it, p.getString(endpointFor(provider), null)) }
+    }.getOrNull()
 
     @Synchronized
     fun migrateLegacy(context: Context, recordedProvider: String?) {
@@ -65,17 +73,29 @@ object CloudAiKeyStore {
             recordedProvider?.let { p.getString(keyFor(it), "") }.orEmpty(),
             recordedProvider,
         ) ?: return
-        check(p.edit().putString(keyFor(migration.provider), migration.key).remove(KEY_LEGACY).commit()) {
+        check(writeCredential(p, migration.provider, CloudAiCredential(migration.key, null))) {
             "Could not migrate the API key securely"
         }
         changes.update { it + 1 }
     }
 
     /** Deletes the stored API key for [provider]. */
-    @Synchronized
-    fun clear(context: Context, provider: String) {
-        if (runCatching { prefs(context).edit().remove(keyFor(provider)).remove(KEY_LEGACY).commit() }.getOrDefault(false)) {
-            changes.update { it + 1 }
+    fun clear(context: Context, provider: String) = storeCredential(context, provider, null)
+
+    // KTX edit(commit = true) drops the disk-write result. Never signal a successful key change on failure.
+    private fun writeCredential(store: SharedPreferences, provider: String, credential: CloudAiCredential?): Boolean {
+        return store.commitChecked {
+            if (credential == null) remove(keyFor(provider)) else putString(keyFor(provider), credential.key)
+            val endpoint = credential?.endpoint
+            if (endpoint == null) remove(endpointFor(provider)) else putString(endpointFor(provider), endpoint)
+            remove(KEY_LEGACY)
         }
     }
 }
+
+internal class CloudAiCredential(val key: String, val endpoint: String?) {
+    fun keyFor(baseUrl: String): String =
+        key.takeIf { !endpoint.isNullOrBlank() && endpoint == normalizeCloudEndpoint(baseUrl) }.orEmpty()
+}
+
+internal fun normalizeCloudEndpoint(baseUrl: String): String = baseUrl.trim().trimEnd('/')

@@ -83,7 +83,7 @@ enum class ForgeFoxExpression(
         id = "forgefox_11_sad",
         displayName = "Sad",
         category = "emotion",
-        drawableRes = R.drawable.forgefox_11_sad
+        drawableRes = R.drawable.forgefox_10_disappointed
     ),
 
     Exhausted(

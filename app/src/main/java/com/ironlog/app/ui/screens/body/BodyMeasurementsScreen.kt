@@ -3,6 +3,8 @@
 import com.ironlog.app.ui.theme.appGapDp
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -105,7 +107,7 @@ fun mapMeasurementRow(row: BodyMeasurementUiRow): MeasurementDisplayRow {
             "neck" to extras["neck"],
             "calves" to extras["calves"],
             "bodyFat" to extras["bodyFat"],
-        ),
+        ).mapValues { (key, value) -> value?.takeIf { validMeasurementValue(it, key == "bodyFat") } },
     )
 }
 
@@ -134,50 +136,24 @@ fun BodyMeasurementsScreen(
     onBack: () -> Unit = {},
     onLogBodyWeight: suspend (BodyMeasurementInput) -> Unit,
     onAddMeasurement: suspend (BodyMeasurementInput) -> Unit,
+    onDeleteMeasurement: suspend (String) -> Unit = { com.ironlog.app.data.repository.BodyMeasurementRepository().deleteBodyMeasurement(it) },
 ) {
     val colors = useTheme()
     var activeTab by remember { mutableIntStateOf(0) }
-    var weightInput by remember { mutableStateOf("") }
-    var bodyFatInput by remember { mutableStateOf("") }
     var showAddMeasurements by remember { mutableStateOf(false) }
+    var savingMeasurement by remember { mutableStateOf(false) }
     var alert by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val measurementRows = remember(measurements) {
-        measurements.filter { it.bodyweight == null }.map { mapMeasurementRow(it) }
-    }
-    val recentWeights = remember(bodyWeight) { bodyWeight.take(30).reversed() }
-    val weightDelta = remember(bodyWeight) {
-        val current = bodyWeight.firstOrNull()
-        if (current == null) {
-            null
-        } else {
-            // Find the entry whose date is closest to 7 calendar days before the most recent entry,
-            // within a ±3-day window. Using index-7 is wrong when the user logs infrequently.
-            val currentMs = runCatching { Instant.parse(current.date).toEpochMilli() }.getOrNull()
-            if (currentMs == null) {
-                null
-            } else {
-                val sevenDaysAgoMs = currentMs - 7L * 24 * 60 * 60 * 1000
-                val threeDaysMs = 3L * 24 * 60 * 60 * 1000
-                val weekOld = bodyWeight.drop(1)
-                    .filter { row ->
-                        runCatching {
-                            val ms = Instant.parse(row.date).toEpochMilli()
-                            kotlin.math.abs(ms - sevenDaysAgoMs) <= threeDaysMs
-                        }.getOrDefault(false)
-                    }
-                    .minByOrNull { row ->
-                        runCatching {
-                            val ms = Instant.parse(row.date).toEpochMilli()
-                            kotlin.math.abs(ms - sevenDaysAgoMs)
-                        }.getOrDefault(Long.MAX_VALUE)
-                    }
-                if (weekOld != null) current.weight - weekOld.weight else null
-            }
+    val measurementRows = remember(measurements, weightUnit) {
+        measurements.map { mapMeasurementRow(it) }.filter { row -> row.values.values.any { it != null } }.map { row ->
+            row.copy(values = row.values.mapValues { (key, value) -> value?.let { measurementDisplayValue(it, weightUnit, key == "bodyFat") } })
         }
     }
-    val currentBodyFat = remember(measurementRows) { measurementRows.firstOrNull()?.values?.get("bodyFat") }
-
+    val displayFields = remember(weightUnit) { MEASUREMENT_FIELDS.map { it.copy(unit = if (it.key == "bodyFat") "%" else if (weightUnit == "lbs") "in" else "cm") } }
+    val settingsRepo = remember { SettingsRepository() }
+    var weightGoal by remember { mutableStateOf<Double?>(null) }
+    var pendingDeleteMeasurement by remember { mutableStateOf<String?>(null) }
+    var deletingMeasurement by remember { mutableStateOf(false) }
     // GAP-28: expanded measurement full chart
     var expandedMeasurement by remember { mutableStateOf<String?>(null) }
     var expandedRange by remember { mutableStateOf("All") }
@@ -185,11 +161,11 @@ fun BodyMeasurementsScreen(
     // Goal state for measurement fields
     var measurementGoals by remember { mutableStateOf<Map<String, Double>>(emptyMap()) }
     LaunchedEffect(Unit) {
-        val settingsRepo = SettingsRepository()
+        weightGoal = settingsRepo.getString("bodyweight_goal")?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }
         val goals = mutableMapOf<String, Double>()
         MEASUREMENT_FIELDS.forEach { field ->
             val g = settingsRepo.getString("measure_goal_${field.key}")?.toDoubleOrNull()
-            if (g != null) goals[field.key] = g
+            if (g != null && validMeasurementValue(g, field.key == "bodyFat")) goals[field.key] = g
         }
         measurementGoals = goals
     }
@@ -224,7 +200,7 @@ fun BodyMeasurementsScreen(
                             label,
                             fontSize = IronLogType.meta.fontSize.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp,
+                            letterSpacing = 0.sp,
                             color = if (activeTab == idx) colors.accent else colors.muted,
                         )
                     },
@@ -232,140 +208,25 @@ fun BodyMeasurementsScreen(
             }
         }
 
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).navigationBarsPadding(),
-        ) {
-            if (activeTab == 0) {
-                // ── WEIGHT TAB ───────────────────────────────────────────────────────────
-
-                // Input card
-                Column(
-                    Modifier.fillMaxWidth()
-                        .background(colors.card, RoundedCornerShape(14.dp))
-                        .border(1.dp, colors.cardBorder, RoundedCornerShape(14.dp))
-                        .appPadding(20.dp),
-                ) {
-                    Text(
-                        "TODAY'S WEIGHT (${weightUnit.uppercase()})",
-                        color = colors.muted,
-                        fontSize = IronLogType.eyebrow.fontSize.sp,
-                        letterSpacing = 3.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    currentBodyFat?.let { bf ->
-                        Text(
-                            "Body fat: ${java.lang.String.format(Locale.US, "%.1f", bf)}%",
-                            color = colors.subtext,
-                            fontSize = IronLogType.meta.fontSize.sp,
-                        )
-                    }
-                    Spacer(Modifier.height(appGapDp(12.dp)))
-                    Row(
-                        horizontalArrangement = appSpacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedTextField(
-                            value = weightInput,
-                            onValueChange = { weightInput = it },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            placeholder = { Text("0.0") },
-                        textStyle = typographyTextStyle(TextStyle(fontSize = IronLogType.metric.fontSize.sp, fontWeight = FontWeight(IronLogType.metric.fontWeight))),
-                        )
-                        Button(
-                            onClick = {
-                                val inputWeight = weightInput.toDoubleOrNull()
-                                val w = inputWeight?.let { convertUnitToKg(it, weightUnit, 2) }
-                                if (inputWeight == null || w == null || w < 20.0 || w > 300.0) {
-                                    alert = "Enter a value between ${formatWeightFromKg(20.0, weightUnit)} and ${formatWeightFromKg(300.0, weightUnit)}."
-                                    return@Button
-                                }
-                                val bfValue = bodyFatInput.trim().toDoubleOrNull()
-                                scope.launch {
-                                    onLogBodyWeight(BodyMeasurementInput(measuredAt = System.currentTimeMillis(), bodyweight = w))
-                                    weightInput = ""
-                                    if (bfValue != null && bfValue > 0.0) {
-                                        onAddMeasurement(BodyMeasurementInput(measuredAt = System.currentTimeMillis(), notes = "{\"bodyFat\": $bfValue}"))
-                                        bodyFatInput = ""
-                                    }
-                                }
-                            },
-                            modifier = Modifier.height(56.dp),
-                        ) {
-                            Text("LOG", fontSize = IronLogType.body.fontSize.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
-                        }
-                    }
-                    Spacer(Modifier.height(appGapDp(8.dp)))
-                    OutlinedTextField(
-                        value = bodyFatInput,
-                        onValueChange = { bodyFatInput = it },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        placeholder = { Text("0.0") },
-                        label = { Text("Body fat % (optional)") },
-                    )
-                    weightDelta?.let { delta ->
-                        Spacer(Modifier.height(appGapDp(8.dp)))
-                        val sign = if (delta > 0) "+" else ""
-                        Text(
-                            "$sign${formatWeightFromKg(abs(delta), weightUnit)} vs last week",
-                            color = if (delta <= 0) colors.success else colors.warning,
-                            fontSize = IronLogType.body.fontSize.sp,
-                        )
-                    }
-                }
-                Spacer(Modifier.height(appGapDp(16.dp)))
-
-                // Chart card
-                if (recentWeights.size >= 2) {
-                    Column(
-                        Modifier.fillMaxWidth()
-                            .background(colors.card, RoundedCornerShape(14.dp))
-                            .border(1.dp, colors.cardBorder, RoundedCornerShape(14.dp))
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text("LAST 30 DAYS", color = colors.muted, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 3.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(appGapDp(8.dp)))
-                        BMMiniWeightChart(recentWeights, weightUnit)
-                    }
-                    Spacer(Modifier.height(appGapDp(16.dp)))
-                }
-
-                // History rows (last 14)
-                bodyWeight.take(14).forEach { e ->
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .border(width = 1.dp, color = colors.faint, shape = RoundedCornerShape(0.dp))
-                            .appPadding(vertical = 12.dp, horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(formatBWHistoryDate(e.date), color = colors.subtext, fontSize = IronLogType.body.fontSize.sp)
-                        Text(
-                            formatWeightFromKg(e.weight, weightUnit),
-                            color = colors.text,
-                            fontSize = IronLogType.section.fontSize.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                }
-            } else {
-                // ── MEASUREMENTS TAB ─────────────────────────────────────────────────────
+        if (activeTab == 0) {
+            BodyWeightScreen(bodyWeight, weightUnit, weightGoal, hapticFeedback, onBack,
+                onLogBodyWeight = onLogBodyWeight,
+                onDeleteBodyWeightEntry = { com.ironlog.app.data.repository.BodyMeasurementRepository().deleteBodyWeightOnly(it) },
+                onSetGoalWeight = { settingsRepo.setString("bodyweight_goal", it?.toString().orEmpty()); weightGoal = it }, embedded = true)
+        } else {
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).navigationBarsPadding()) {
 
                 Button(
                     onClick = { showAddMeasurements = true },
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(10.dp),
                 ) {
-                    Text("+ ADD MEASUREMENT", fontSize = IronLogType.body.fontSize.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
+                    Text("+ ADD MEASUREMENT", fontSize = IronLogType.body.fontSize.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
                 }
                 Spacer(Modifier.height(appGapDp(20.dp)))
 
                 // 2-column grid
-                MEASUREMENT_FIELDS.chunked(2).forEach { row ->
+                displayFields.chunked(2).forEach { row ->
                     Row(
                         horizontalArrangement = appSpacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth().appPadding(bottom = 12.dp),
@@ -374,7 +235,7 @@ fun BodyMeasurementsScreen(
                             MeasurementFieldCard(
                                 field = field,
                                 rows = measurementRows,
-                                goal = measurementGoals[field.key],
+                                goal = measurementGoals[field.key]?.let { measurementDisplayValue(it, weightUnit, field.key == "bodyFat") },
                                 onGoalSaved = { newGoal ->
                                     measurementGoals = measurementGoals.toMutableMap().also { map ->
                                         if (newGoal != null) map[field.key] = newGoal else map.remove(field.key)
@@ -397,7 +258,7 @@ fun BodyMeasurementsScreen(
                         "Last logged: ${formatBWHistoryDate(measurementRows.first().date)}",
                         color = colors.muted,
                         fontSize = IronLogType.meta.fontSize.sp,
-                        letterSpacing = 1.sp,
+                        letterSpacing = 0.sp,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().appPadding(top = 8.dp),
                     )
@@ -408,22 +269,27 @@ fun BodyMeasurementsScreen(
 
     if (showAddMeasurements) {
         AddMeasurementBottomSheet(
-            onDismiss = { showAddMeasurements = false },
+            fields = displayFields, saving = savingMeasurement,
+            onDismiss = { if (!savingMeasurement) showAddMeasurements = false },
             onSave = { values ->
+                if (savingMeasurement) return@AddMeasurementBottomSheet
                 val hasAny = MEASUREMENT_FIELDS.any { !values[it.key].isNullOrBlank() }
                 if (!hasAny) {
                     alert = "Enter at least one measurement value."
                     return@AddMeasurementBottomSheet
                 }
-                val parsed = values
-                    .mapValues { it.value.toDoubleOrNull() }
-                    .filterValues { it != null && it > 0.0 }
-                    .mapValues { it.value!! }
+                val parsed = try { values.filterValues { it.isNotBlank() }.mapValues { (key, raw) ->
+                    val number = requireNotNull(raw.trim().replace(',', '.').toDoubleOrNull()) { "Enter a valid number for $key." }
+                    require(number.isFinite() && number > 0 && (key != "bodyFat" || number <= 100)) { "Review the value for $key." }
+                    measurementCanonicalValue(number, weightUnit, key == "bodyFat").also { require(validMeasurementValue(it, key == "bodyFat")) { "Review the value for $key." } }
+                } } catch (failure: IllegalArgumentException) { alert = failure.message; return@AddMeasurementBottomSheet }
                 val extrasEntries = listOf("hips", "shoulders", "neck", "calves", "bodyFat")
                     .mapNotNull { key -> parsed[key]?.let { key to JsonPrimitive(it) } }
                     .toMap()
                 val notes = if (extrasEntries.isNotEmpty()) JsonObject(extrasEntries).toString() else ""
+                savingMeasurement = true
                 scope.launch {
+                    try {
                     onAddMeasurement(
                         BodyMeasurementInput(
                             measuredAt = System.currentTimeMillis(),
@@ -436,6 +302,9 @@ fun BodyMeasurementsScreen(
                         ),
                     )
                     showAddMeasurements = false
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { alert = "Could not save measurements. Your entries are retained." }
+                    finally { savingMeasurement = false }
                 }
             },
         )
@@ -452,7 +321,7 @@ fun BodyMeasurementsScreen(
 
     // GAP-28: Full trend chart dialog for expanded measurement
     expandedMeasurement?.let { fieldKey ->
-        val field = MEASUREMENT_FIELDS.find { it.key == fieldKey }
+        val field = displayFields.find { it.key == fieldKey }
         if (field != null) {
             MeasurementTrendDialog(
                 field = field,
@@ -460,9 +329,26 @@ fun BodyMeasurementsScreen(
                 selectedRange = expandedRange,
                 onRangeChange = { expandedRange = it },
                 onDismiss = { expandedMeasurement = null },
+                onDelete = { pendingDeleteMeasurement = it },
             )
         }
     }
+    pendingDeleteMeasurement?.let { id ->
+        AlertDialog(onDismissRequest = { if (!deletingMeasurement) pendingDeleteMeasurement = null },
+            title = { Text("Delete measurement entry?") },
+            text = { Text("This removes every measurement saved in this entry, including body weight if recorded together. This cannot be undone.") },
+            confirmButton = { TextButton(enabled = !deletingMeasurement, onClick = {
+                deletingMeasurement = true
+                scope.launch {
+                    try { onDeleteMeasurement(id); pendingDeleteMeasurement = null }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { pendingDeleteMeasurement = null; alert = "Could not delete the entry. Try again." }
+                    finally { deletingMeasurement = false }
+                }
+            }) { Text(if (deletingMeasurement) "Deleting…" else "Delete", color = colors.danger) } },
+            dismissButton = { TextButton(enabled = !deletingMeasurement, onClick = { pendingDeleteMeasurement = null }) { Text("Cancel") } })
+    }
+
 }
 
 @Composable
@@ -471,8 +357,8 @@ private fun MeasurementFieldCard(
     rows: List<MeasurementDisplayRow>,
     goal: Double?,
     onGoalSaved: (Double?) -> Unit,
-    onExpandTap: () -> Unit = {},
     modifier: Modifier = Modifier,
+    onExpandTap: () -> Unit = {},
 ) {
     val colors = useTheme()
     val scope = rememberCoroutineScope()
@@ -489,17 +375,28 @@ private fun MeasurementFieldCard(
 
     // Goal input state — pre-fill from the persisted goal
     var goalInput by remember(goal) { mutableStateOf(goal?.let { java.lang.String.format(Locale.US, "%.1f", it) } ?: "") }
+    var hadFocus by remember { mutableStateOf(false) }
+    var savingGoal by remember { mutableStateOf(false) }
+    var goalError by remember { mutableStateOf<String?>(null) }
 
     fun persistGoal(input: String) {
-        val parsed = input.trim().toDoubleOrNull()
+        if (savingGoal || input == (goal?.let { java.lang.String.format(Locale.US, "%.1f", it) } ?: "")) return
+        val parsed = input.trim().replace(',', '.').toDoubleOrNull()
+        if (input.isNotBlank() && (parsed == null || !parsed.isFinite() || parsed <= 0 || field.key == "bodyFat" && parsed > 100)) {
+            goalError = "Enter a positive ${field.unit} goal."; return
+        }
+        val canonical = parsed?.let { if (field.unit == "in") it * 2.54 else it }
+        if (canonical != null && !validMeasurementValue(canonical, field.key == "bodyFat")) {
+            goalError = "Enter a valid ${field.unit} goal."; return
+        }
+        savingGoal = true
         scope.launch {
-            if (parsed != null && parsed > 0.0) {
-                settingsRepo.setString("measure_goal_${field.key}", parsed.toString())
-                onGoalSaved(parsed)
-            } else if (input.trim().isEmpty()) {
-                settingsRepo.setString("measure_goal_${field.key}", "")
-                onGoalSaved(null)
-            }
+            try {
+                settingsRepo.setString("measure_goal_${field.key}", canonical?.toString().orEmpty())
+                onGoalSaved(canonical); goalError = null
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { goalError = "Could not save goal. Try again." }
+            finally { savingGoal = false }
         }
     }
 
@@ -510,7 +407,7 @@ private fun MeasurementFieldCard(
             .padding(12.dp)
             .defaultMinSize(minHeight = 90.dp),
     ) {
-        Text(field.label.uppercase(), color = colors.muted, fontSize = IronLogType.micro.fontSize.sp, letterSpacing = 2.sp)
+        Text(field.label.uppercase(), color = colors.muted, fontSize = IronLogType.micro.fontSize.sp, letterSpacing = 0.sp)
         Spacer(Modifier.height(appGapDp(6.dp)))
         if (current == null) {
             Text("—", color = colors.faint, fontSize = IronLogType.title.fontSize.sp, fontWeight = FontWeight.Light)
@@ -523,7 +420,7 @@ private fun MeasurementFieldCard(
                     java.lang.String.format(Locale.US, "%.1f", current),
                     color = colors.text,
                     fontSize = IronLogType.title.fontSize.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 Text(field.unit, color = colors.subtext, fontSize = IronLogType.meta.fontSize.sp)
                 delta?.let {
@@ -573,12 +470,13 @@ private fun MeasurementFieldCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .onFocusChanged { focusState ->
-                    if (!focusState.isFocused) {
-                        persistGoal(goalInput)
-                    }
+                    if (focusState.isFocused) hadFocus = true
+                    else if (hadFocus) { hadFocus = false; persistGoal(goalInput) }
                 },
         )
 
+        goalError?.let { Text(it, color = colors.danger) }
+        TextButton(onClick = onExpandTap, modifier = Modifier.heightIn(min = 48.dp)) { Text("History & details") }
         // Delta-to-goal label
         if (current != null && goal != null) {
             val deltaToGoal = goal - current
@@ -635,6 +533,7 @@ private fun MeasurementMiniChart(data: List<Double>, accentColor: Color) {
 }
 
 /** GAP-28: Full-size trend chart dialog for a single measurement field with date-range filter. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MeasurementTrendDialog(
     field: MeasurementField,
@@ -642,6 +541,7 @@ private fun MeasurementTrendDialog(
     selectedRange: String,
     onRangeChange: (String) -> Unit,
     onDismiss: () -> Unit,
+    onDelete: (String) -> Unit,
 ) {
     val c = useTheme()
     val rangeOptions = listOf("30D", "90D", "1Y", "All")
@@ -670,17 +570,17 @@ private fun MeasurementTrendDialog(
                 .fillMaxWidth(0.96f)
                 .clip(RoundedCornerShape(16.dp))
                 .background(c.card)
-                .appPadding(20.dp),
+                .heightIn(max = 700.dp).verticalScroll(rememberScrollState()).appPadding(20.dp),
             verticalArrangement = appSpacedBy(12.dp),
         ) {
             // Header
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(field.label.uppercase(), color = c.accent, fontWeight = FontWeight.Black, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 2.sp)
-                androidx.compose.material3.TextButton(onClick = onDismiss) { Text("CLOSE", color = c.muted) }
+                Text(field.label.uppercase(), color = c.accent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 0.sp)
+                androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Close", color = c.muted) }
             }
 
             // Range filter chips
-            Row(horizontalArrangement = appSpacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = appSpacedBy(8.dp), verticalArrangement = appSpacedBy(4.dp)) {
                 rangeOptions.forEach { opt ->
                     val selected = opt == selectedRange
                     Box(
@@ -697,6 +597,21 @@ private fun MeasurementTrendDialog(
                 }
             }
 
+            Text("Measurement history", color = c.text, fontWeight = FontWeight.Bold)
+            val historyRows = rows.filter { row -> row.values[field.key] != null &&
+                (com.ironlog.app.domain.gamification.parseHistoryInstant(row.date)?.toEpochMilli() ?: Long.MIN_VALUE) >= cutoffMs }
+            if (historyRows.isEmpty()) Text("No entries in this range.", color = c.muted)
+            else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp)) {
+                items(historyRows, key = { it.id }) { row ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(formatBWHistoryDate(row.date), color = c.subtext)
+                            Text(java.lang.String.format(Locale.US, "%.1f %s", row.values[field.key], field.unit), color = c.text)
+                        }
+                        TextButton(onClick = { onDelete(row.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete entry", color = c.danger) }
+                    }
+                }
+            }
             // Full chart
             if (filteredData.size >= 2) {
                 MeasurementMiniChart(filteredData, c.accent)
@@ -711,48 +626,9 @@ private fun MeasurementTrendDialog(
 }
 
 @Composable
-private fun BMMiniWeightChart(rows: List<BodyWeightUiRow>, unit: String) {
-    val colors = useTheme()
-    if (rows.size < 2) return
-    val weights = rows.map { it.weight }
-    val minW = (weights.minOrNull() ?: 0.0) - 1.0
-    val maxW = (weights.maxOrNull() ?: 1.0) + 1.0
-    val range = (maxW - minW).takeIf { it != 0.0 } ?: 1.0
-    Canvas(Modifier.fillMaxWidth().height(120.dp)) {
-        val pad = 20f
-        val pts = rows.mapIndexed { i, e ->
-            val x = pad + (i.toFloat() / (rows.size - 1)) * (size.width - pad * 2)
-            val y = size.height - pad - (((e.weight - minW) / range).toFloat()) * (size.height - pad * 2)
-            Offset(x, y)
-        }
-        val baselineY = size.height - pad
-        drawLine(colors.faint, Offset(pad, baselineY), Offset(size.width - pad, baselineY), strokeWidth = 1f)
-        // Gradient fill
-        val fillPath = Path().apply {
-            moveTo(pts.first().x, baselineY)
-            pts.forEach { lineTo(it.x, it.y) }
-            lineTo(pts.last().x, baselineY)
-            close()
-        }
-        drawPath(
-            fillPath,
-            brush = Brush.verticalGradient(
-                colors = listOf(colors.accent.copy(alpha = 0.28f), Color.Transparent),
-                startY = pad,
-                endY = baselineY,
-            ),
-        )
-        val path = Path().apply {
-            moveTo(pts.first().x, pts.first().y)
-            pts.drop(1).forEach { lineTo(it.x, it.y) }
-        }
-        drawPath(path, colors.accent, style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
-        drawCircle(colors.accent, 4f, pts.last())
-    }
-}
-
-@Composable
 private fun AddMeasurementBottomSheet(
+    fields: List<MeasurementField>,
+    saving: Boolean,
     onDismiss: () -> Unit,
     onSave: (Map<String, String>) -> Unit,
 ) {
@@ -762,7 +638,7 @@ private fun AddMeasurementBottomSheet(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -779,11 +655,11 @@ private fun AddMeasurementBottomSheet(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "ADD MEASUREMENT",
+                        "Add measurement",
                         color = colors.text,
                         fontSize = IronLogType.meta.fontSize.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 3.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.sp,
                     )
                     Text(
                         "✕",
@@ -800,7 +676,7 @@ private fun AddMeasurementBottomSheet(
                         .verticalScroll(rememberScrollState())
                         .appPadding(horizontal = 20.dp),
                 ) {
-                    MEASUREMENT_FIELDS.forEach { f ->
+                    fields.forEach { f ->
                         Row(
                             Modifier.fillMaxWidth()
                                 .appPadding(vertical = 12.dp),
@@ -814,7 +690,7 @@ private fun AddMeasurementBottomSheet(
                                 modifier = Modifier.weight(1f),
                             )
                             OutlinedTextField(
-                                value = values[f.key] ?: "",
+                                value = values[f.key] ?: "", enabled = !saving,
                                 onValueChange = { values[f.key] = it },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.width(100.dp),
@@ -831,11 +707,11 @@ private fun AddMeasurementBottomSheet(
                     }
                     Spacer(Modifier.height(appGapDp(28.dp)))
                     Button(
-                        onClick = { onSave(values) },
+                        onClick = { onSave(values) }, enabled = !saving,
                         modifier = Modifier.fillMaxWidth().height(50.dp),
                         shape = RoundedCornerShape(10.dp),
                     ) {
-                        Text("SAVE", fontSize = IronLogType.body.fontSize.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
+                        Text(if (saving) "SAVING…" else "SAVE", fontSize = IronLogType.body.fontSize.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
                     }
                     Spacer(Modifier.height(appGapDp(40.dp)))
                 }

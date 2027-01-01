@@ -24,6 +24,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.ui.text.style.TextAlign
 import com.ironlog.app.ui.theme.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,6 +48,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import java.util.UUID
+import com.ironlog.app.util.convertKgToUnit
+import org.json.JSONObject
 
 @Serializable
 data class PlateDto(
@@ -62,6 +65,8 @@ data class GymProfileDto(
     val barWeightKg: Double,
     val plates: List<PlateDto> = emptyList(),
     val unavailableEquipment: List<String> = emptyList(),
+    val dumbbellIncrementKg: Double = 2.5,
+    val machineIncrementKg: Double = 2.5,
 )
 
 val DEFAULT_PLATES = listOf(20.0, 15.0, 10.0, 5.0, 2.5, 1.25).map { PlateDto(it, 2) }
@@ -77,6 +82,7 @@ fun GymProfilesScreen(
     val scope = rememberCoroutineScope()
     val json = remember { Json { ignoreUnknownKeys = true } }
     var profiles by remember { mutableStateOf<List<GymProfileDto>>(emptyList()) }
+    var weightUnit by remember { mutableStateOf("kg") }
     var activeId by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<GymProfileDto?>(null) }
 
@@ -86,6 +92,7 @@ fun GymProfilesScreen(
     }
 
     suspend fun load() {
+        weightUnit = runCatching { JSONObject(repo.getString("ironlog_settings").orEmpty()).optString("weightUnit", "kg") }.getOrDefault("kg")
         val raw = repo.getString("gym_profiles_json").orEmpty()
         profiles = runCatching { if (raw.isBlank()) emptyList() else json.decodeFromString<List<GymProfileDto>>(raw) }.getOrDefault(emptyList())
         activeId = repo.getString("active_gym_profile_id")
@@ -94,14 +101,14 @@ fun GymProfilesScreen(
     LaunchedEffect(Unit) { load() }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding().padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 16.dp, bottom = 80.dp),
-        verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().background(c.bg).settingsToolInsets(),
+        contentPadding = settingsPagePadding,
+        verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(settingsPageSectionGap),
     ) {
-        item { ScreenHeader(title = "GYM PROFILES", onBack = onBack) }
+        item { ScreenHeader(title = "Gym profiles", onBack = onBack) }
         item {
             Row(horizontalArrangement = appSpacedBy(8.dp)) {
-                Button(onClick = onCreate) { Text("Add Profile") }
+                Button(onClick = onCreate) { Text("Add Profile", textAlign = TextAlign.Center) }
                 if (profiles.isEmpty()) {
                     Button(onClick = {
                         scope.launch {
@@ -117,7 +124,7 @@ fun GymProfilesScreen(
                             repo.setString("active_gym_profile_id", seed.first().id)
                             activeId = seed.first().id
                         }
-                    }) { Text("Seed Default") }
+                    }) { Text("Seed Default", textAlign = TextAlign.Center) }
                 }
             }
         }
@@ -129,7 +136,7 @@ fun GymProfilesScreen(
                 val platesSummary = profile.plates.filter { it.quantity > 0 }
                     .sortedByDescending { it.weightKg }
                     .take(5)
-                    .joinToString("  ") { "${it.weightKg}×${it.quantity}" }
+                    .joinToString("  ") { "${formatGymWeight(it.weightKg, weightUnit)} × ${it.quantity}" }
                 val unavailableSummary = if (profile.unavailableEquipment.isEmpty()) null
                     else "No: ${profile.unavailableEquipment.joinToString(", ")}"
 
@@ -138,7 +145,7 @@ fun GymProfilesScreen(
                     border = androidx.compose.foundation.BorderStroke(1.dp, if (isActive) c.accentBorder else c.cardBorder),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column(Modifier.fillMaxWidth().appPadding(14.dp), verticalArrangement = appSpacedBy(6.dp)) {
+                    Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding), verticalArrangement = appSpacedBy(8.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(verticalArrangement = appSpacedBy(2.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = appSpacedBy(8.dp)) {
@@ -150,11 +157,11 @@ fun GymProfilesScreen(
                                                 .border(1.dp, c.accentBorder, RoundedCornerShape(IronLogRadius.full.dp))
                                                 .appPadding(horizontal = 8.dp, vertical = 2.dp),
                                         ) {
-                                            Text("ACTIVE", color = c.accent, fontSize = 12.sp, letterSpacing = 1.sp)
+                                            Text("Active", color = c.accent, fontSize = 12.sp, letterSpacing = 0.sp)
                                         }
                                     }
                                 }
-                                Text("Bar ${profile.barWeightKg} kg", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
+                                Text("Bar ${formatGymWeight(profile.barWeightKg, weightUnit)}", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
                                 if (platesSummary.isNotEmpty()) {
                                     Text("Plates: $platesSummary", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
                                 }
@@ -241,10 +248,10 @@ fun GymProfilesScreen(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = c.danger),
-                ) { Text("DELETE", color = c.textOnAccent) }
+                ) { Text("Delete", color = c.textOnAccent, textAlign = TextAlign.Center) }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("CANCEL", color = c.muted) }
+                TextButton(onClick = { deleteTarget = null }) { Text("Cancel", color = c.muted, textAlign = TextAlign.Center) }
             },
         )
     }
@@ -252,3 +259,6 @@ fun GymProfilesScreen(
 
 
 
+
+internal fun formatGymWeight(weightKg: Double, unit: String): String =
+    "${convertKgToUnit(weightKg, unit, 2)} ${if (unit == "lbs") "lbs" else "kg"}"

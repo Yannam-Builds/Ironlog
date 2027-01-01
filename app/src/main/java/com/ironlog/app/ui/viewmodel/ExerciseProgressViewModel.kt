@@ -39,7 +39,7 @@ class ExerciseProgressViewModel(
 
     fun refresh() = viewModelScope.launch {
         _prResetAtEpochMs.value = settingsRepository.getPersonalBestResetAt()?.toEpochMilli()
-        _history.value = withContext(Dispatchers.IO) {
+        _history.value = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
             val exercisesBox = ObjectBox.store.boxFor(ExerciseEntity::class.java)
             val byName = exercisesBox.query(ExerciseEntity_.normalizedName.equal(normalizeExerciseNameKey(exerciseName)))
                 .build().use { it.findFirst() }

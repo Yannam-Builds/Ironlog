@@ -34,14 +34,15 @@ class RecoveryReadinessEngineTest {
             ),
         )
 
-        val readiness = RecoveryReadinessEngine.readinessByRegion(
+        val snapshot = RecoveryReadinessEngine.snapshot(
             history,
             nowEpochMs = workoutAt.plusSeconds(60).toEpochMilli(),
         )
-        val displayReadiness = buildDisplayReadiness(readiness)
+        val readiness = snapshot.readiness
+        val displayReadiness = buildDisplayReadiness(snapshot.bodyReadiness)
 
         assertTrue("Public Abdominals metadata should make Core readiness known", "Core" in readiness)
-        assertTrue("Core readiness should make the abdominal pieces known", "core" in displayReadiness)
+        assertTrue("Core readiness should make the abdominal pieces known", "abs" in displayReadiness)
     }
 
     private fun pushWorkout(

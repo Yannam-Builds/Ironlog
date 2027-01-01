@@ -6,7 +6,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
-internal data class GhostLoadTarget(val rowUid: String, val exerciseId: String)
+internal data class GhostLoadTarget(
+    val rowUid: String,
+    val exerciseId: String,
+    val context: com.ironlog.app.domain.training.PreviousPerformanceContext? = null,
+    val historyScope: com.ironlog.app.domain.training.PreviousPerformanceScope =
+        com.ironlog.app.domain.training.PreviousPerformanceScope.ANY_WORKOUT,
+)
 
 /** Publishes one complete ghost snapshot and never publishes a superseded row/exercise generation. */
 internal class WorkoutGhostLoader(
@@ -15,6 +21,7 @@ internal class WorkoutGhostLoader(
     private val isCurrent: (List<GhostLoadTarget>) -> Boolean,
     private val publish: (Map<Int, GhostData>) -> Unit,
     private val onFailure: (Exception) -> Unit = {},
+    private val loadTarget: suspend (GhostLoadTarget) -> GhostData? = { loadOne(it.exerciseId) },
 ) {
     private var generation = 0L
     private var job: Job? = null
@@ -28,7 +35,7 @@ internal class WorkoutGhostLoader(
         job?.cancel()
         job = scope.launch {
             try {
-                val result = targets.map { target -> target to loadOne(target.exerciseId) }
+                val result = targets.map { target -> target to loadTarget(target) }
                 coroutineContext.ensureActive()
                 if (requestedGeneration != generation || !isCurrent(targets)) return@launch
                 publish(result.mapIndexedNotNull { index, (_, ghost) -> ghost?.let { index to it } }.toMap())

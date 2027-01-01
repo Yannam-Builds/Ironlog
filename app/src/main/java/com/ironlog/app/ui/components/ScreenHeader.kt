@@ -43,14 +43,14 @@ fun ScreenHeader(
             .fillMaxWidth()
             .padding(bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = appSpacedBy(10.dp),
+        horizontalArrangement = appSpacedBy(8.dp),
     ) {
         // Use IconButton instead of raw Icon + clickable to get the 48dp minimum touch target.
         IconButton(onClick = onBack) {
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
                 contentDescription = "Back",
-                tint = c.accent,
+                tint = c.subtext,
                 modifier = Modifier.size(24.dp),
             )
         }
@@ -90,7 +90,7 @@ fun PageHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .appPadding(horizontal = 20.dp, vertical = 20.dp),
+            .appPadding(horizontal = 16.dp, vertical = 20.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Bottom,
     ) {
@@ -115,7 +115,7 @@ fun PageHeader(
                     it,
                     color = c.muted,
                     fontSize = IronLogType.meta.fontSize.sp,
-                    modifier = Modifier.appPadding(top = 2.dp),
+                    modifier = Modifier.appPadding(top = 4.dp),
                 )
             }
         }

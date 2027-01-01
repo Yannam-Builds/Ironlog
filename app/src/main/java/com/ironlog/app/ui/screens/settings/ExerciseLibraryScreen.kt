@@ -1,14 +1,16 @@
-﻿package com.ironlog.app.ui.screens.settings
+package com.ironlog.app.ui.screens.settings
 
+import androidx.core.net.toUri
 import com.ironlog.app.ui.theme.appGapDp
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
 import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -22,10 +24,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Star
-import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material3.*
 import com.ironlog.app.ui.theme.Text
 import com.ironlog.app.ui.theme.typographyTextStyle
@@ -56,6 +62,7 @@ import com.ironlog.app.util.buildFilterChipOptions
 import com.ironlog.app.util.matchesExerciseFilter
 import com.ironlog.app.util.exerciseTutorialLink
 import com.ironlog.app.util.queryExerciseSearch
+import com.ironlog.app.util.exerciseAliasMatchingQuery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -79,6 +86,8 @@ fun ExerciseLibraryScreen(
     // Fix: use applicationContext for repo so seeding works
     val repoWithCtx = remember { ExerciseRepository(context.applicationContext) }
 
+    var editingExerciseId by remember { mutableStateOf<String?>(null) }
+    var catalogRevision by remember { mutableIntStateOf(0) }
     var exercises by remember { mutableStateOf<List<LegacyExerciseShape>>(emptyList()) }
     var search by remember { mutableStateOf("") }
     var debouncedSearch by remember { mutableStateOf("") }
@@ -108,7 +117,7 @@ fun ExerciseLibraryScreen(
             .take(5)
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(catalogRevision) {
         exercises = repoWithCtx.getExercisesSnapshot()
         favoriteIds = settingsRepo.loadFavorites()
         videoMap = withContext(Dispatchers.IO) { loadExerciseVideoLinks(context) }
@@ -159,8 +168,9 @@ fun ExerciseLibraryScreen(
             .filter { d -> exercises.any { it.difficulty?.lowercase() == d } }
     }
 
-    val filtered = remember(exercises, muscle, cat, equip, movement, difficulty, bwOnly, scope, favoriteIds, debouncedSearch, activeProfileUnavailableEquipment) {
-        val base = exercises.filter { ex ->
+    // Strict filters first, kept separate from the query so typing reuses the same search index.
+    val base = remember(exercises, muscle, cat, equip, movement, difficulty, bwOnly, scope, favoriteIds, activeProfileUnavailableEquipment) {
+        exercises.filter { ex ->
             (muscle == null || matchesExerciseFilter(ex, muscle)) &&
             (cat == null || ex.category.equals(cat, ignoreCase = true)) &&
             (equip == null || ex.equipment == equip) &&
@@ -172,8 +182,15 @@ fun ExerciseLibraryScreen(
             // Respect active gym profile: hide exercises requiring unavailable equipment
             (activeProfileUnavailableEquipment.isEmpty() || !activeProfileUnavailableEquipment.contains(ex.equipment))
         }
-        queryExerciseSearch(base, debouncedSearch)
-            .sortedWith(compareByDescending<LegacyExerciseShape> { favoriteIds.contains(it.id) }.thenBy { it.name })
+    }
+    val filtered = remember(base, favoriteIds, debouncedSearch) {
+        if (debouncedSearch.isBlank()) {
+            // Browsing keeps favourites first, then A-Z.
+            base.sortedWith(compareByDescending<LegacyExerciseShape> { favoriteIds.contains(it.id) }.thenBy { it.name })
+        } else {
+            // A search keeps IronLog's relevance order; re-sorting it alphabetically would bury the best match.
+            queryExerciseSearch(base, debouncedSearch)
+        }
     }
 
     val missingExerciseSeed = search.trim()
@@ -182,10 +199,21 @@ fun ExerciseLibraryScreen(
     // FIXED: 27 — Hoisted so it's accessible by both the Column and the ModalBottomSheet
     val hasActiveFilters = muscle != null || cat != null || equip != null || movement != null || difficulty != null || bwOnly || scope != "all"
 
-    Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
+    if (editingExerciseId != null) {
+        BackHandler { editingExerciseId = null }
+        CreateExerciseScreen(
+            repo = repoWithCtx,
+            exerciseId = editingExerciseId,
+            onBack = { editingExerciseId = null },
+            onSaved = { editingExerciseId = null; catalogRevision++ },
+        )
+        return
+    }
+
+    Column(Modifier.fillMaxSize().background(c.bg).settingsToolInsets()) {
 
         ScreenHeader(
-            title = "EXERCISE LIBRARY",
+            title = "Exercise library",
             onBack = onBack,
             subtitle = "${filtered.size} exercise${if (filtered.size == 1) "" else "s"}",
         )
@@ -198,21 +226,21 @@ fun ExerciseLibraryScreen(
         ) {
             LazyRow(
                 Modifier.weight(1f),
-                horizontalArrangement = appSpacedBy(6.dp),
+                horizontalArrangement = appSpacedBy(8.dp),
             ) {
-                if (scope == "favorites") item { ActiveFilterChip("★ Favorites") { scope = "all" } }
+                if (scope == "favorites") item { ActiveFilterChip("Favorites") { scope = "all" } }
                 if (scope == "custom") item { ActiveFilterChip("Custom") { scope = "all" } }
                 if (cat != null) item { ActiveFilterChip(cat!!) { cat = null } }
                 if (muscle != null) item { ActiveFilterChip(muscle!!) { muscle = null } }
                 if (equip != null) item { ActiveFilterChip(equip!!) { equip = null } }
                 if (movement != null) item { ActiveFilterChip(movement!!) { movement = null } }
                 if (difficulty != null) item { ActiveFilterChip(difficulty!!) { difficulty = null } }
-                if (bwOnly) item { ActiveFilterChip("BW Only") { bwOnly = false } }
+                if (bwOnly) item { ActiveFilterChip("Bodyweight only") { bwOnly = false } }
                 if (activeProfileUnavailableEquipment.isNotEmpty()) item {
-                    Text("🏋 Gym filtered", color = c.warning, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 5.dp))
+                    Text("Gym equipment filter on", color = c.warning, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(vertical = 4.dp))
                 }
                 if (!hasActiveFilters && activeProfileUnavailableEquipment.isEmpty()) item {
-                    Text("All exercises", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, modifier = Modifier.padding(vertical = 5.dp))
+                    Text("All exercises", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, modifier = Modifier.padding(vertical = 4.dp))
                 }
             }
             Box(
@@ -220,12 +248,14 @@ fun ExerciseLibraryScreen(
                     .clip(RoundedCornerShape(IronLogRadius.full.dp))
                     .background(if (hasActiveFilters) c.accentSoft else c.surface)
                     .border(1.dp, if (hasActiveFilters) c.accentBorder else c.faint, RoundedCornerShape(IronLogRadius.full.dp))
-                    .clickable { showFilterSheet = true }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button) { showFilterSheet = true }
+                    .heightIn(min = 48.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = appSpacedBy(4.dp)) {
-                    Icon(Icons.Outlined.FilterList, null, tint = if (hasActiveFilters) c.accent else c.muted, modifier = Modifier.size(14.dp))
-                    Text("FILTERS", color = if (hasActiveFilters) c.accent else c.muted, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight(IronLogType.button.fontWeight))
+                    Icon(Icons.Outlined.FilterList, null, tint = if (hasActiveFilters) c.accent else c.subtext, modifier = Modifier.size(20.dp))
+                    Text("Filters", color = if (hasActiveFilters) c.accent else c.text, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)
                 }
             }
         }
@@ -234,18 +264,19 @@ fun ExerciseLibraryScreen(
         Row(
             Modifier
                 .fillMaxWidth()
-                .appPadding(horizontal = 16.dp, vertical = 6.dp)
+                .appPadding(horizontal = 16.dp, vertical = 8.dp)
                 .clip(RoundedCornerShape(IronLogRadius.lg.dp))
                 .background(c.card)
                 .border(1.dp, if (searchFocused) c.accent.copy(alpha = 0.6f) else c.cardBorder, RoundedCornerShape(IronLogRadius.lg.dp))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .heightIn(min = 56.dp)
+                .padding(start = 12.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = appSpacedBy(10.dp),
+            horizontalArrangement = appSpacedBy(8.dp),
         ) {
-            Icon(Icons.Filled.Search, null, tint = if (searchFocused) c.accent else c.muted, modifier = Modifier.size(18.dp))
-            Box(Modifier.weight(1f)) {
+            Icon(Icons.Filled.Search, null, tint = c.subtext, modifier = Modifier.size(20.dp))
+            Box(Modifier.weight(1f).padding(vertical = 12.dp)) {
                 if (search.isEmpty()) {
-                    Text("Search exercises…", color = c.muted, fontSize = IronLogType.body.fontSize.sp)
+                    Text("Search exercises", color = c.subtext, fontSize = IronLogType.body.fontSize.sp)
                 }
                 BasicTextField(
                     value = search,
@@ -258,24 +289,18 @@ fun ExerciseLibraryScreen(
                     singleLine = true,
                 )
             }
-            if (search.isNotBlank()) {
-                Box(Modifier.size(44.dp).clickable { search = "" }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Close, null, tint = c.muted, modifier = Modifier.size(16.dp))
+            Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                if (search.isNotEmpty()) {
+                    IconButton(onClick = { search = "" }) {
+                        Icon(Icons.Outlined.Close, "Clear exercise search", tint = c.subtext, modifier = Modifier.size(20.dp))
+                    }
                 }
             }
         }
-        Text(
-            // FIXED: 1
-            "${filtered.size} exercise${if (filtered.size == 1) "" else "s"}",
-            color = c.muted,
-            fontSize = IronLogType.meta.fontSize.sp,
-            modifier = Modifier.appPadding(horizontal = 16.dp).appPadding(bottom = 6.dp)
-        )
-
         // ── Exercise list ─────────────────────────────────────────────────────
         LazyColumn(
             Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 100.dp),
+            contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
         ) {
             // GAP-16: Recently Used chips — shown only when no search/filters are active
             if (recentlyUsed.isNotEmpty() && debouncedSearch.isBlank() && muscle == null && cat == null && equip == null && movement == null && difficulty == null && !bwOnly && scope == "all") {
@@ -285,11 +310,11 @@ fun ExerciseLibraryScreen(
                         verticalArrangement = appSpacedBy(6.dp),
                     ) {
                         Text(
-                            "RECENTLY USED",
+                            "Recently used",
                             color = c.muted,
                             fontSize = IronLogType.eyebrow.fontSize.sp,
                             fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
-                            letterSpacing = IronLogType.eyebrow.letterSpacing.sp,
+                            letterSpacing = 0.sp,
                         )
                         LazyRow(
                             horizontalArrangement = appSpacedBy(8.dp),
@@ -321,7 +346,7 @@ fun ExerciseLibraryScreen(
                         verticalArrangement = appSpacedBy(8.dp)
                     ) {
                         Text("No exercises found", color = c.text, fontWeight = FontWeight.Bold, fontSize = IronLogType.section.fontSize.sp)
-                        Text("Try a different filter or search term.", color = c.muted, fontSize = IronLogType.body.fontSize.sp)
+                        Text("Try another search or adjust your filters", color = c.muted, fontSize = IronLogType.body.fontSize.sp)
                         if (missingExerciseSeed.isNotBlank() && !hasExactMatch) {
                             Spacer(Modifier.height(appGapDp(8.dp)))
                             Row(horizontalArrangement = appSpacedBy(10.dp)) {
@@ -332,7 +357,7 @@ fun ExerciseLibraryScreen(
                                         .border(1.dp, c.accentBorder, RoundedCornerShape(10.dp))
                                         .clickable { onCreateExercise?.invoke(missingExerciseSeed) }
                                         .padding(horizontal = 16.dp, vertical = 10.dp)
-                                ) { Text("+ Add Exercise", color = c.accent, fontWeight = FontWeight.Bold, fontSize = IronLogType.body.fontSize.sp) }
+                                ) { Text("Create exercise", color = c.accent, fontWeight = FontWeight.Bold, fontSize = IronLogType.body.fontSize.sp) }
                             }
                         }
                     }
@@ -343,6 +368,7 @@ fun ExerciseLibraryScreen(
                 val hasVideo = exerciseTutorialLink(videoMap, ex.name) != null
                 ExerciseRow(
                     exercise = ex,
+                    searchedAlias = exerciseAliasMatchingQuery(ex, debouncedSearch),
                     isFavorite = favoriteIds.contains(ex.id),
                     onFavorite = {
                         favoriteIds = if (favoriteIds.contains(ex.id)) favoriteIds - ex.id else favoriteIds + ex.id
@@ -353,9 +379,10 @@ fun ExerciseLibraryScreen(
                     onVideo = {
                         val link = exerciseTutorialLink(videoMap, ex.name) ?: return@ExerciseRow
                         runCatching {
-                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                         }
                     },
+                    onEditCustom = if (ex.isCustom) ({ editingExerciseId = ex.id }) else null,
                     onDeleteCustom = if (ex.isCustom) ({
                         deleteExerciseError = null
                         confirmDeleteExercise = ex
@@ -381,7 +408,7 @@ fun ExerciseLibraryScreen(
                                 .border(1.dp, c.accentBorder, RoundedCornerShape(10.dp))
                                 .clickable { onCreateExercise?.invoke(missingExerciseSeed) }
                                 .padding(horizontal = 16.dp, vertical = 10.dp)
-                        ) { Text("+ Add Exercise", color = c.accent, fontWeight = FontWeight.Bold, fontSize = IronLogType.body.fontSize.sp) }
+                        ) { Text("Create exercise", color = c.accent, fontWeight = FontWeight.Bold, fontSize = IronLogType.body.fontSize.sp) }
                     }
                 }
             }
@@ -395,20 +422,25 @@ fun ExerciseLibraryScreen(
             onDismissRequest = { showFilterSheet = false },
             containerColor = c.card,
         ) {
-            Column(Modifier.fillMaxWidth().appPadding(horizontal = 20.dp).appPadding(bottom = 32.dp), verticalArrangement = appSpacedBy(16.dp)) {
-                Text("FILTERS", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = IronLogType.eyebrow.letterSpacing.sp)
+            Column(
+                Modifier.fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .appPadding(start = 20.dp, end = 20.dp, bottom = 32.dp),
+                verticalArrangement = appSpacedBy(12.dp),
+            ) {
+                Text("Exercise filters", color = c.text, fontSize = IronLogType.section.fontSize.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
                 // Scope
                 Text("Scope", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
                 @OptIn(ExperimentalLayoutApi::class)
                 FlowRow(horizontalArrangement = appSpacedBy(8.dp), verticalArrangement = appSpacedBy(8.dp)) {
                     ExerciseFilterChip("All", scope == "all" && !bwOnly, onClick = { scope = "all"; bwOnly = false })
-                    ExerciseFilterChip("★ Favorites", scope == "favorites", onClick = { scope = if (scope == "favorites") "all" else "favorites" })
+                    ExerciseFilterChip("Favorites", scope == "favorites", onClick = { scope = if (scope == "favorites") "all" else "favorites" })
                     ExerciseFilterChip("Custom", scope == "custom", onClick = { scope = if (scope == "custom") "all" else "custom" })
-                    ExerciseFilterChip("BW Only", bwOnly, onClick = { bwOnly = !bwOnly })
+                    ExerciseFilterChip("Bodyweight only", bwOnly, onClick = { bwOnly = !bwOnly })
                 }
                 // Muscle
                 if (muscles.isNotEmpty()) {
-                    Text("Muscle Group", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                    Text("Muscle group", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
                     @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(horizontalArrangement = appSpacedBy(8.dp), verticalArrangement = appSpacedBy(8.dp)) {
                         muscles.forEach { m -> ExerciseFilterChip(m, muscle == m) { muscle = if (muscle == m) null else m } }
@@ -432,7 +464,7 @@ fun ExerciseLibraryScreen(
                 }
                 // Movement
                 if (movementOptions.isNotEmpty()) {
-                    Text("Movement Pattern", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                    Text("Movement pattern", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
                     @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(horizontalArrangement = appSpacedBy(8.dp), verticalArrangement = appSpacedBy(8.dp)) {
                         movementOptions.forEach { m -> ExerciseFilterChip(m, movement == m) { movement = if (movement == m) null else m } }
@@ -457,7 +489,7 @@ fun ExerciseLibraryScreen(
                             }
                             .padding(vertical = 12.dp),
                         contentAlignment = Alignment.Center,
-                    ) { Text("Clear Filters", color = c.muted, fontSize = IronLogType.body.fontSize.sp) }
+                    ) { Text("Clear filters", color = c.muted, fontSize = IronLogType.body.fontSize.sp) }
                 }
             }
         }
@@ -495,14 +527,14 @@ fun ExerciseLibraryScreen(
                         }
                     }
                 }) {
-                    Text("DELETE", color = c.danger, fontWeight = FontWeight.Bold)
+                    Text("Delete", color = c.danger, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = {
                     confirmDeleteExercise = null
                     deleteExerciseError = null
-                }) { Text("CANCEL", color = c.muted) }
+                }) { Text("Cancel", color = c.muted) }
             },
         )
     }
@@ -566,11 +598,13 @@ private fun ExerciseFilterChip(label: String, active: Boolean, onClick: () -> Un
 @Composable
 private fun ExerciseRow(
     exercise: LegacyExerciseShape,
+    searchedAlias: String?,
     isFavorite: Boolean,
     onFavorite: () -> Unit,
     onClick: () -> Unit,
     hasVideo: Boolean,
     onVideo: () -> Unit,
+    onEditCustom: (() -> Unit)? = null,
     onDeleteCustom: (() -> Unit)? = null,
     onOpenProgress: (() -> Unit)? = null,
 ) {
@@ -597,25 +631,29 @@ private fun ExerciseRow(
                             .background(c.accentSoft)
                             .border(1.dp, c.accentBorder, RoundedCornerShape(4.dp))
                             .appPadding(horizontal = 5.dp, vertical = 2.dp)
-                    ) { Text("CUSTOM", color = c.accent, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.Black, letterSpacing = IronLogType.micro.letterSpacing.sp) }
+                    ) { Text("Custom", color = c.accent, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.SemiBold, letterSpacing = IronLogType.micro.letterSpacing.sp) }
                 }
             }
             // FIXED: 29 — combined subtitle: muscle · equipment · difficulty
             val subtitle = listOfNotNull(
-                exercise.primaryMuscle?.takeIf { it.isNotBlank() },
+                exercise.primaryMuscles.joinToString(", ").ifBlank { exercise.primaryMuscle.orEmpty() }
+                    .takeIf { it.isNotBlank() },
                 exercise.equipment?.takeIf { it.isNotBlank() },
                 exercise.difficulty?.trim()?.takeIf { it.isNotBlank() }?.replaceFirstChar { it.titlecase() }
             ).joinToString(" · ")
             if (subtitle.isNotBlank()) {
                 Text(subtitle, color = c.muted, fontSize = IronLogType.meta.fontSize.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
             }
+            searchedAlias?.let {
+                Text("Also known as $it", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
+            }
         }
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = appSpacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             // FIXED: 29 — 44dp touch target
             IconButton(onClick = onFavorite, modifier = Modifier.size(44.dp)) {
                 Icon(
                     if (isFavorite) Icons.Filled.Star else Icons.Outlined.Star,
-                    contentDescription = null,
+                    contentDescription = if (isFavorite) "Remove favorite" else "Add favorite",
                     tint = if (isFavorite) c.accent else c.muted,
                     modifier = Modifier.size(20.dp)
                 )
@@ -624,28 +662,34 @@ private fun ExerciseRow(
             if (onOpenProgress != null) {
                 IconButton(onClick = onOpenProgress, modifier = Modifier.size(44.dp)) {
                     Icon(
-                        Icons.Outlined.TrendingUp,
+                        Icons.AutoMirrored.Outlined.TrendingUp,
                         contentDescription = "View progress",
                         tint = c.muted,
                         modifier = Modifier.size(18.dp),
                     )
                 }
             }
-            // Custom exercise delete button — 44dp touch target
-            if (exercise.isCustom && onDeleteCustom != null) {
-                IconButton(onClick = onDeleteCustom, modifier = Modifier.size(44.dp)) {
-                    Icon(
-                        Icons.Outlined.Delete,
-                        contentDescription = "Delete",
-                        // FIXED: 3
-                        tint = c.danger,
-                        modifier = Modifier.size(18.dp),
-                    )
+            if (onEditCustom != null || onDeleteCustom != null || hasVideo) {
+                var showActions by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { showActions = true }, modifier = Modifier.size(44.dp)) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Exercise actions", tint = c.muted)
+                    }
+                    DropdownMenu(expanded = showActions, onDismissRequest = { showActions = false }) {
+                        if (onEditCustom != null) DropdownMenuItem(
+                            text = { Text("Edit exercise") },
+                            onClick = { showActions = false; onEditCustom() },
+                        )
+                        if (hasVideo) DropdownMenuItem(
+                            text = { Text("Watch video") },
+                            onClick = { showActions = false; onVideo() },
+                        )
+                        if (onDeleteCustom != null) DropdownMenuItem(
+                            text = { Text("Delete exercise", color = c.danger) },
+                            onClick = { showActions = false; onDeleteCustom() },
+                        )
+                    }
                 }
-            }
-            if (hasVideo) {
-                Text("▶ VIDEO", color = c.accent, fontWeight = FontWeight.Bold, fontSize = IronLogType.eyebrow.fontSize.sp,
-                    modifier = Modifier.clickable(onClick = onVideo).padding(horizontal = 8.dp, vertical = 10.dp))
             }
         }
     }

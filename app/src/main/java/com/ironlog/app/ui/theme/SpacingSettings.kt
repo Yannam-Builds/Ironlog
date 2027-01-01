@@ -8,6 +8,7 @@ object SpacingSettings {
     const val DEFAULT = 1f
     const val MIN = 0.85f
     const val MAX = 1.25f
+    const val FIRST_INSTALL = MIN
     fun normalize(raw: Any?): Float {
         val value = (raw as? Number)?.toFloat()?.takeIf { it.isFinite() } ?: return DEFAULT
         return ((value.coerceIn(MIN, MAX) * 20f).roundToInt() / 20f).coerceIn(MIN, MAX)
@@ -27,7 +28,8 @@ enum class SpacingRole(val preferenceKey: String) {
     CARDS("spacing_cards"), PADDING("spacing_padding"), CONTENT("spacing_content");
 
     fun initialValue(preferences: Map<String, *>): Float =
-        SpacingSettings.normalize(preferences[preferenceKey] ?: preferences[AppearancePreferenceKeys.GLOBAL_SPACING])
+        SpacingSettings.normalize(preferences[preferenceKey] ?: preferences[AppearancePreferenceKeys.GLOBAL_SPACING]
+            ?: SpacingSettings.FIRST_INSTALL)
 }
 
 data class SpacingSaveRequest(val scale: Float, val revision: Long)

@@ -1,33 +1,64 @@
 ﻿package com.ironlog.app.ui.screens.body
 
 import android.content.Context
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.fillMaxSize
+import android.graphics.Region
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.unit.dp
+import com.ironlog.app.domain.intelligence.RecoveryReadinessPolicy
 import com.ironlog.app.ui.context.useTheme
-import org.json.JSONObject
+import com.ironlog.app.ui.theme.IronLogThemeTokens
+import kotlin.math.ceil
+import kotlin.math.floor
 
 // ── Shared types ─────────────────────────────────────────────────────────────
 
 internal data class ViewBox(val x: Float, val y: Float, val width: Float, val height: Float)
-internal data class BodyPathPiece(val region: String, val path: Path)
-internal data class BodySide(
-    val viewBox: ViewBox,
-    val pieces: List<BodyPathPiece>,
-    val alignmentBox: ViewBox = viewBox,
-)
-internal data class BodyMapDataset(val front: BodySide, val back: BodySide)
+internal val ATLAS_VIEWBOX = ViewBox(0f, 0f, 528f, 1024f)
+
+internal class BodyPathPiece(
+    val region: String,
+    val path: Path,
+    val muscle: AtlasMuscle? = null,
+    val side: String? = null,
+    val outline: Boolean = false,
+) {
+    val bounds = path.getBounds()
+    // Paths are immutable after loading. Only allocate a mask for a candidate under a tap.
+    private val mask by lazy {
+        val clip = Region(floor(bounds.left).toInt(), floor(bounds.top).toInt(),
+            ceil(bounds.right).toInt(), ceil(bounds.bottom).toInt())
+        Region().apply { setPath(path.asAndroidPath(), clip) }
+    }
+    fun contains(x: Float, y: Float) = bounds.contains(Offset(x, y)) &&
+        mask.contains(floor(x).toInt(), floor(y).toInt())
+}
+internal data class BodySide(val pieces: List<BodyPathPiece>, val viewBox: ViewBox = ATLAS_VIEWBOX)
+internal data class BodyMapDataset(val front: BodySide, val back: BodySide, val muscles: Map<String, AtlasMuscle>)
 
 internal fun String.toNormalizedPath(): Path = PathParser().parsePathString(this).toPath()
+
+/** Last painted surface wins. Unscored anatomy can be identified, decoration cannot. */
+internal fun hitTestBodyPiece(pieces: List<BodyPathPiece>, svgX: Float, svgY: Float): BodyPathPiece? =
+    pieces.lastOrNull { (it.muscle != null || it.region.isNotBlank()) && it.contains(svgX, svgY) }
 
 // ── Transform helpers ─────────────────────────────────────────────────────────
 //
@@ -48,21 +79,7 @@ internal enum class VerticalAnchor { TOP, CENTER, BOTTOM }
 
 private const val BODY_MAP_SCALE_FRACTION = 0.93f
 
-/**
- * Computes a tight ViewBox that exactly encloses all path content (plus [padding] on each side).
- *
- * **Why this is needed:** the raw JSON viewBox includes large dead space at the top
- * (FRONT body paths start at SVG y≈278, BACK at y≈290, but both viewBoxes start at y=95).
- * Even after using a tight box, the FRONT/BACK heights differ slightly — which is why
- * `BodyHalfCanvas` is rendered with the TOP anchor so heads always line up at the top of
- * the canvas regardless of figure height differences.
- *
- * **Why PathMeasure instead of computeBounds:** Android's `Path.computeBounds()` returns
- * the AABB including Bezier control points, which lie OUTSIDE the visible curve. That makes
- * the box bigger than the actual visible content, and the inflation is different for FRONT
- * vs BACK (different curve shapes), causing the very misalignment we're trying to fix.
- * Sampling positions along the path via `PathMeasure` gives true visible bounds.
- */
+/** Bounds for the named anatomy details. The atlas has a fixed viewport. */
 internal fun computeTightViewBox(
     pieces: List<BodyPathPiece>,
     padding: Float = 12f,
@@ -129,9 +146,9 @@ internal fun computeBodyTransform(
 
 // ── Readiness normalisation (group keys → body-map region keys) ───────────────
 
-internal fun buildDisplayReadiness(groupReadiness: Map<String, Double>): Map<String, Double> =
+internal fun buildDisplayReadiness(bodyReadiness: Map<String, Double>): Map<String, Double> =
     BODY_REGIONS.mapNotNull { region ->
-        groupReadiness[region.group]?.takeIf(Double::isFinite)?.coerceIn(0.0, 1.0)?.let { region.key to it }
+        bodyReadiness[region.key]?.takeIf(Double::isFinite)?.coerceIn(0.0, 1.0)?.let { region.key to it }
     }.toMap()
 
 @Volatile private var cachedBodyMapDataset: BodyMapDataset? = null
@@ -147,68 +164,31 @@ internal fun rememberBodyMapDataset(context: Context): BodyMapDataset? =
         }
     }.value
 
-// ── Asset loader ─────────────────────────────────────────────────────────────
-
-internal fun loadBodyMapDataset(context: Context): BodyMapDataset? = runCatching {
-    val raw = context.assets.open("ironlog/body_map_paths.json").bufferedReader().use { it.readText() }
-    val root = JSONObject(raw)
-    val viewBoxes = root.getJSONObject("VIEW_BOXES").getJSONObject("male")
-    val frontVb   = viewBoxes.getJSONObject("front")
-    val backVb    = viewBoxes.getJSONObject("back")
-    val muscleMap = root.getJSONObject("MUSCLE_MAP")
-    val front     = root.getJSONObject("MALE_FRONT_PATHS")
-    val back      = root.getJSONObject("MALE_BACK_PATHS")
-
-    val microToMacro = mutableMapOf<String, String>()
-    val groups = muscleMap.keys()
-    while (groups.hasNext()) {
-        val macro = groups.next()
-        val arr = muscleMap.getJSONArray(macro)
-        for (i in 0 until arr.length()) microToMacro[arr.getString(i)] = macro
+internal fun loadBodyMapDataset(context: Context): BodyMapDataset? = try {
+    val atlas = context.assets.open("ironlog/atlas/projections.json").bufferedReader().use {
+        parseAtlasProjection(it.readText())
     }
+    fun convert(contours: List<AtlasContour>) = BodySide(contours.map { piece ->
+        val path = piece.path.toNormalizedPath().apply { fillType = PathFillType.EvenOdd }
+        BodyPathPiece(piece.muscle?.key.orEmpty(), path, piece.muscle, piece.side, piece.outline)
+    })
+    BodyMapDataset(convert(atlas.front), convert(atlas.back), atlas.muscles)
+} catch (error: Exception) {
+    timber.log.Timber.e(error, "Unable to load muscle projections")
+    null
+}
 
-    fun parseSide(sideObj: JSONObject, vbObj: JSONObject): BodySide {
-        val pieces = mutableListOf<BodyPathPiece>()
-        val keys = sideObj.keys()
-        while (keys.hasNext()) {
-            val slug   = keys.next()
-            // Use empty string for unmapped slugs (body outline / silhouette paths).
-            // These get value == null in BodyHalfCanvas and are rendered as a subtle
-            // silhouette outline only — not filled with a recovery colour.
-            val region = microToMacro[slug] ?: ""
-            val node   = sideObj.getJSONObject(slug)
-            val left   = node.optJSONArray("left")
-            val right  = node.optJSONArray("right")
-            if (left != null)  for (i in 0 until left.length())  { val d = left.optString(i).trim();  if (d.isNotBlank()) pieces += BodyPathPiece(region, d.toNormalizedPath()) }
-            if (right != null) for (i in 0 until right.length()) { val d = right.optString(i).trim(); if (d.isNotBlank()) pieces += BodyPathPiece(region, d.toNormalizedPath()) }
-        }
-        // Use the tight bounding box of the actual path content instead of the raw
-        // JSON viewBox. The JSON viewBox includes dead space at the top/bottom that
-        // differs between front and back, causing visual misalignment between the two halves.
-        val rawVb = ViewBox(
-            x      = vbObj.optDouble("x",      0.0).toFloat(),
-            y      = vbObj.optDouble("y",      0.0).toFloat(),
-            width  = vbObj.optDouble("width",  1.0).toFloat(),
-            height = vbObj.optDouble("height", 1.0).toFloat(),
-        )
-        val tightVb = computeTightViewBox(pieces) ?: rawVb
-        val filledVb = computeTightViewBox(pieces.filter { it.region.isNotBlank() }) ?: tightVb
-        return BodySide(viewBox = tightVb, pieces = pieces, alignmentBox = filledVb)
-    }
+// Single-ink anatomy is independent of performance. The heat layer alone uses recovery thresholds.
+internal val AtlasJade = Color(0xFF10855F)
+internal fun IronLogThemeTokens.atlasColor(value: Double?, flagged: Boolean, heat: Boolean): Color = when {
+    flagged -> danger
+    !heat -> AtlasJade
+    value == null -> lerp(card, subtext, .66f)
+    value >= RecoveryReadinessPolicy.READY / 100.0 -> success
+    value >= RecoveryReadinessPolicy.RECOVERING / 100.0 -> warning
+    else -> danger
+}
 
-    BodyMapDataset(front = parseSide(front, frontVb), back = parseSide(back, backVb))
-}.getOrNull()
-
-// ── Render-only canvas (no tap handling) ─────────────────────────────────────
-
-/**
- * Draws one side of the body map (front or back) into whatever space it is
- * given.  Uses uniform (aspect-preserving) scaling centred in the canvas so
- * figures are never stretched. The canvas itself is not clipped; a few stroked pixels
- * may safely overflow the invisible half-canvas edge instead of cutting off fingers or feet.
- *
- * No tap detection — wrap in a Box with pointerInput if you need it.
- */
 @Composable
 internal fun BodyHalfCanvas(
     pieces: List<BodyPathPiece>,
@@ -217,76 +197,62 @@ internal fun BodyHalfCanvas(
     modifier: Modifier = Modifier,
     fitWidth: Float = viewBox.width,
     fitHeight: Float = viewBox.height,
-    horizontalShiftFraction: Float = 0f,
-    painFlags: Set<String> = emptySet(),   // GAP-20
+    painFlags: Set<String> = emptySet(),
     verticalAnchor: VerticalAnchor = VerticalAnchor.TOP,
+    selectedId: String? = null,
+    heat: Boolean = false,
+    cacheRaster: Boolean = false,
 ) {
     val c = useTheme()
-    // Pre-cache Android path conversions so asAndroidPath() is not called on every draw frame.
-    // The map is keyed on `pieces` identity — recomputed only when the piece list changes.
-    val androidPathCache = remember(pieces) {
-        pieces.associate { it to it.path.asAndroidPath() }
-    }
-    // Do NOT add fillMaxSize() here — the modifier already fixes the size via
-    // fillMaxWidth().aspectRatio(...).  Adding fillMaxSize() re-expands to the
-    // parent's unconstrained max height, which shifts the body figure down-right.
-    Canvas(modifier) {
-        val t = computeBodyTransform(
-            canvasW = size.width,
-            canvasH = size.height,
-            viewBox = viewBox,
-            fitWidth = fitWidth,
-            fitHeight = fitHeight,
-            verticalAnchor = verticalAnchor,
-        )
-        pieces.forEach { piece ->
-            val value = readiness[piece.region]
-            val isPainFlagged = piece.region in bodyPainRegions(painFlags)
+    val flagged = remember(painFlags) { bodyPainRegions(painFlags) }
+    Spacer(modifier.drawWithCache {
+        val t = computeBodyTransform(size.width, size.height, viewBox, fitWidth, fitHeight, verticalAnchor)
+        val seam = Stroke(width = (.84.dp.toPx() / t.scale).coerceIn(1.65f, 3.3f), join = StrokeJoin.Round)
+        val outlineStroke = Stroke(width = seam.width * .68f, join = StrokeJoin.Round)
+        val outlineColor = lerp(c.card, c.subtext, .18f)
+        val detailColor = lerp(c.card, c.subtext, .10f)
+        val stripeColor = c.card.copy(alpha = .6f)
+        val fills = pieces.map { piece ->
+            val isPain = piece.region in flagged
+            when {
+                piece.muscle == null -> Color.Unspecified
+                piece.muscle.id == selectedId && !isPain -> c.accent
+                else -> c.atlasColor(readiness[piece.region], isPain, heat)
+            }
+        }
+        val drawBody: DrawScope.() -> Unit = {
             withTransform({
-                // Correct SVG-viewBox → canvas mapping (see comment at top of file)
-                val horizontalShiftPx = viewBox.width * t.scale * horizontalShiftFraction
-                translate(
-                    left = t.offsetX - viewBox.x * t.scale + horizontalShiftPx,
-                    top  = t.offsetY - viewBox.y * t.scale,
-                )
-                scale(scaleX = t.scale, scaleY = t.scale, pivot = Offset.Zero)
+                translate(t.offsetX - viewBox.x * t.scale, t.offsetY - viewBox.y * t.scale)
+                scale(t.scale, t.scale, pivot = Offset.Zero)
             }) {
-                if (isPainFlagged) {
-                    // GAP-20: Pain-flagged muscle — red fill + diagonal hatch overlay
-                    val painColor = c.danger
-                    drawPath(path = piece.path, color = painColor.copy(alpha = 0.55f))
-                    drawPath(path = piece.path, color = painColor, style = Stroke(width = 2f))
-                    // Diagonal hatch lines approximated with low-alpha strokes through the region.
-                    // Use the pre-cached Android path to avoid per-frame allocation.
-                    val androidPath = androidPathCache[piece] ?: piece.path.asAndroidPath()
-                    val bounds = android.graphics.RectF()
-                    androidPath.computeBounds(bounds, true)
-                    val step = 8f
-                    var y = bounds.top - bounds.width()
-                    while (y < bounds.bottom + bounds.width()) {
-                        val linePath = androidx.compose.ui.graphics.Path().apply {
-                            moveTo(bounds.left, y)
-                            lineTo(bounds.right, y + bounds.width())
+                pieces.forEachIndexed { index, piece ->
+                    if (piece.muscle == null) {
+                        drawPath(piece.path, if (piece.outline) outlineColor else detailColor, style = outlineStroke)
+                        return@forEachIndexed
+                    }
+                    drawPath(piece.path, fills[index])
+                    if (piece.region in flagged) {
+                        val b = piece.bounds
+                        clipPath(piece.path) {
+                            var y = b.top - b.width
+                            while (y < b.bottom) {
+                                drawLine(stripeColor, Offset(b.left, y), Offset(b.right, y + b.width), 2.4f)
+                                y += 12f
+                            }
                         }
-                        clipPath(piece.path) { drawPath(linePath, painColor.copy(alpha = 0.25f), style = Stroke(1.2f)) }
-                        y += step
                     }
-                } else if (value == null) {
-                    // Unmapped path (body silhouette / outline) — draw as a subtle
-                    // stroke only so the body shape is visible without overriding
-                    // the coloured muscle regions.
-                    drawPath(path = piece.path, color = c.faint.copy(alpha = 0.50f), style = Stroke(width = 1.5f))
-                } else {
-                    val fill = when {
-                        value > 0.9  -> c.success
-                        value > 0.72 -> c.warning
-                        else         -> c.danger
-                    }
-                    drawPath(path = piece.path, color = fill.copy(alpha = 0.68f))
-                    drawPath(path = piece.path, color = c.cardBorder.copy(alpha = 0.40f), style = Stroke(width = 1.5f))
+                    drawPath(piece.path, if (piece.muscle.id == selectedId) c.text else c.card, style = seam)
                 }
             }
         }
-    }
+        if (cacheRaster && pieces.isNotEmpty() && size.width >= 1f && size.height >= 1f) {
+            // Submit one texture per static Home figure while the list moves.
+            val bitmap = ImageBitmap(size.width.toInt(), size.height.toInt())
+            CanvasDrawScope().draw(this, layoutDirection, Canvas(bitmap), size, drawBody)
+            bitmap.prepareToDraw()
+            onDrawBehind { drawImage(bitmap) }
+        } else {
+            onDrawBehind(drawBody)
+        }
+    })
 }
-

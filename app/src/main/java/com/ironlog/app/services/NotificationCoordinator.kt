@@ -213,12 +213,10 @@ object NotificationCoordinator {
 
     fun isSystemDeliveryAvailable(context: Context): Boolean {
         if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            WorkoutNotificationBridge.ensureReminderChannel(context)
-            val channel = context.getSystemService(NotificationManager::class.java)
-                .getNotificationChannel(WorkoutNotificationBridge.REMINDER_CHANNEL_ID)
-            if (channel?.importance == NotificationManager.IMPORTANCE_NONE) return false
-        }
+        WorkoutNotificationBridge.ensureReminderChannel(context)
+        val channel = context.getSystemService(NotificationManager::class.java)
+            .getNotificationChannel(WorkoutNotificationBridge.REMINDER_CHANNEL_ID)
+        if (channel?.importance == NotificationManager.IMPORTANCE_NONE) return false
         return true
     }
 

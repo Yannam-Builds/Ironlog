@@ -38,7 +38,9 @@ import com.ironlog.app.ui.theme.appSpacedBy
 import com.ironlog.app.util.convertUnitToKg
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -61,21 +63,29 @@ internal fun HistoricalWorkoutEditor(
     zoneId: ZoneId = ZoneId.systemDefault(),
     libraryStatus: String? = null,
     onViewExisting: (String) -> Unit = {},
+    existingEntry: com.ironlog.app.ui.model.HistoryEntry? = null,
+    onSaveEdited: suspend (com.ironlog.app.ui.model.HistoryEntry) -> Unit = {},
+    onDeleteExisting: suspend () -> Unit = {},
 ) {
+    if (existingEntry != null) {
+        CompletedWorkoutEditor(existingEntry, choices, weightUnit, onDismiss, onSaveEdited, onDeleteExisting)
+        return
+    }
     val c = useTheme()
     val scope = rememberCoroutineScope()
     var draft by rememberSaveable(initialDate, initialDetailed, stateSaver = HistoricalDraftSaver) {
-        mutableStateOf(HistoricalWorkoutDraft(date = initialDate, detailed = initialDetailed))
+        mutableStateOf(HistoricalWorkoutDraft(date = initialDate, time = "12:00", detailed = initialDetailed))
     }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var discard by remember { mutableStateOf(false) }
     var datePicker by remember { mutableStateOf(false) }
+    var timePicker by remember { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var conflict by remember { mutableStateOf<HistoricalWorkoutSaveResult.DateConflict?>(null) }
     var pending by remember { mutableStateOf<CreateCompletedWorkoutInput?>(null) }
     val closeFocus = remember { FocusRequester() }
-    val dirty = draft.time.isNotBlank() || draft.durationMinutes.isNotBlank() || draft.name.isNotBlank() ||
+    val dirty = draft.time != "12:00" || draft.durationMinutes.isNotBlank() || draft.name.isNotBlank() ||
         draft.notes.isNotBlank() || draft.rating != null || draft.exercises.isNotEmpty() || draft.date != initialDate
 
     fun requestClose() {
@@ -119,7 +129,7 @@ internal fun HistoricalWorkoutEditor(
         Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).appPadding(16.dp), verticalArrangement = appSpacedBy(12.dp)) {
             LaunchedEffect(Unit) { withFrameNanos { }; closeFocus.requestFocus() }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("LOG PAST WORKOUT", color = c.text, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("Log past workout", color = c.text, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 TextButton(onClick = ::requestClose, enabled = !saving, modifier = Modifier.focusRequester(closeFocus).heightIn(min = 48.dp)) { Text("Close") }
             }
             Text("Save a completed workout to history. No live timer or completion celebration.", color = c.subtext)
@@ -139,7 +149,8 @@ internal fun HistoricalWorkoutEditor(
                 label = { Text("Date (YYYY-MM-DD)") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                 trailingIcon = { TextButton(onClick = { datePicker = true }, enabled = !saving) { Text("Pick date") } })
             OutlinedTextField(draft.time, { draft = draft.copy(time = it, offsetSeconds = null) }, enabled = !saving,
-                label = { Text("Start time (HH:MM)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                label = { Text("Start time (HH:MM)") }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                trailingIcon = { TextButton(onClick = { timePicker = true }, enabled = !saving) { Text("Pick time") } })
             Text("Local time · ${zoneId.id}", color = c.muted)
             val offsets = historicalTimeOffsets(draft.date, draft.time, zoneId)
             if (offsets.size > 1) {
@@ -216,12 +227,15 @@ internal fun HistoricalWorkoutEditor(
                 Text("Add exercise", color = c.text, fontWeight = FontWeight.Bold)
                 OutlinedTextField(query, { query = it }, enabled = !saving, label = { Text("Search exercises") }, modifier = Modifier.fillMaxWidth())
                 libraryStatus?.let { Text(it, color = c.muted) }
-                val matches = remember(choices, query) { choices.filter { it.name.contains(query.trim(), ignoreCase = true) }.take(30) }
+                val matches = remember(choices, query) { if (query.isBlank()) emptyList() else choices.filter { it.name.contains(query.trim(), ignoreCase = true) }.take(30) }
                 matches.forEach { choice -> TextButton(onClick = {
                     draft = draft.copy(exercises = draft.exercises + HistoricalExerciseDraft(exerciseId = choice.id,
                         name = choice.name, trackingType = choice.trackingType)); query = ""
                 }, enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(choice.name, color = c.text) } }
-                if (matches.isEmpty() && libraryStatus == null) Text("No exercises match this search.", color = c.muted)
+                if (libraryStatus == null) {
+                    if (query.isBlank()) Text("Search to add an exercise.", color = c.muted)
+                    else if (matches.isEmpty()) Text("No exercises match this search.", color = c.muted)
+                }
             }
             error?.let { Text(it, color = c.danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive }) }
             Button(onClick = { submit() }, enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -249,5 +263,17 @@ internal fun HistoricalWorkoutEditor(
         DatePickerDialog(onDismissRequest = { datePicker = false },
             confirmButton = { TextButton(onClick = { state.selectedDateMillis?.let { draft = draft.copy(date = historicalPickerDate(it).toString(), offsetSeconds = null) }; datePicker = false }) { Text("Set date") } },
             dismissButton = { TextButton(onClick = { datePicker = false }) { Text("Cancel") } }) { DatePicker(state) }
+    }
+    if (timePicker) {
+        val initial = remember { runCatching { LocalTime.parse(draft.time) }.getOrDefault(LocalTime.NOON) }
+        val state = rememberTimePickerState(initialHour = initial.hour, initialMinute = initial.minute, is24Hour = true)
+        AlertDialog(onDismissRequest = { timePicker = false }, containerColor = c.card,
+            title = { Text("Workout start time") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) { TimeInput(state = state) } },
+            confirmButton = { TextButton(onClick = {
+                draft = draft.copy(time = String.format(Locale.ROOT, "%02d:%02d", state.hour, state.minute), offsetSeconds = null)
+                timePicker = false
+            }) { Text("Set time") } },
+            dismissButton = { TextButton(onClick = { timePicker = false }) { Text("Cancel") } })
     }
 }

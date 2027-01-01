@@ -2,12 +2,68 @@ package com.ironlog.app.widget
 
 import androidx.compose.ui.graphics.Color
 
-internal data class ForgeWidgetPresentation(
-    val title: String,
-    val message: String,
-    val background: Color,
-    val accent: Color,
+internal data class ForgeWidgetPurposeContent(
+    val label: String,
+    val headline: String,
+    val detail: String,
+    val route: String,
+    val showWeeklyCompletion: Boolean = false,
 )
+
+/** Provider preference selects purpose; actual dimensions independently select safe geometry. */
+internal fun forgeWidgetPurposeContent(
+    state: WidgetState,
+    preferredLayout: ForgeWidgetLayoutClass,
+): ForgeWidgetPurposeContent = when (preferredLayout) {
+    ForgeWidgetLayoutClass.SMALL -> ForgeWidgetPurposeContent(
+        label = "Iron Ledger",
+        headline = state.grade.ifBlank { "Uncalibrated" }.take(40),
+        detail = "Level ${state.level.coerceAtLeast(1)}",
+        route = "statusWindow",
+    )
+    ForgeWidgetLayoutClass.TALL -> ForgeWidgetPurposeContent(
+        label = "Training week",
+        headline = "${state.weekSessionsCount.coerceAtLeast(0)} / ${state.weeklyGoal.coerceAtLeast(1)} days",
+        detail = "${state.dailyStreakDays.coerceAtLeast(0)}-day streak",
+        route = "Home",
+        showWeeklyCompletion = true,
+    )
+    ForgeWidgetLayoutClass.WIDE,
+    ForgeWidgetLayoutClass.MEDIUM -> ForgeWidgetPurposeContent(
+        label = when {
+            state.primaryActionRoute == "ActiveWorkout" -> "In progress"
+            state.isRecoveryDay -> "Recovery"
+            else -> "Next workout"
+        },
+        headline = when {
+            state.primaryActionRoute == "ActiveWorkout" -> "Workout in progress"
+            state.isRecoveryDay -> "Rest and recover"
+            state.recommendedDayName == "No Plan" -> "Choose a program"
+            else -> state.recommendedDayName.ifBlank { "Plan your training" }.take(80)
+        },
+        detail = when {
+            state.primaryActionRoute == "ActiveWorkout" -> "Resume workout"
+            state.isRecoveryDay -> "Review recovery"
+            state.recommendedDayName == "No Plan" -> "Browse programs"
+            else -> state.primaryActionLabel.ifBlank { "Open IronLog" }.take(60)
+        },
+        route = when {
+            // A navigation-only widget returns to Home; Home owns authoritative session resume.
+            state.primaryActionRoute == "ActiveWorkout" -> "Home"
+            state.isRecoveryDay -> "RecoveryMap"
+            state.recommendedDayName == "No Plan" -> "ProgramPicker"
+            else -> state.primaryActionRoute.takeIf {
+                it in setOf("Home", "RecoveryMap", "statusWindow", "ProgramPicker")
+            } ?: "Home"
+        },
+    )
+}
+
+internal fun weeklyCompletionText(state: WidgetState): String {
+    val days = forgeWidgetWeek(state) ?: return "Completion dates unavailable"
+    val completed = days.filter { it.completed }.map { it.name }
+    return if (completed.isEmpty()) "No completed days" else "Done: ${completed.joinToString(", ")}"
+}
 
 internal fun resolveForgeWidgetLayoutClass(
     width: Float,
@@ -26,68 +82,21 @@ internal fun resolveForgeWidgetLayoutClass(
     }
 }
 
-internal fun forgePresentationFor(
-    visualState: WidgetVisualState,
-    minutesUntilWorkout: Int?,
-): ForgeWidgetPresentation = when (visualState) {
-    WidgetVisualState.ACTIVE_STREAK -> ForgeWidgetPresentation(
-        title = "DAY STREAK",
-        message = "Keep it up!",
-        background = Color(0xFFFF3D00),
-        accent = Color(0xFFFFD166),
-    )
-    WidgetVisualState.AT_RISK -> ForgeWidgetPresentation(
-        title = "AT RISK",
-        message = "Don't let it break!",
-        background = Color(0xFFC91616),
-        accent = Color(0xFFFF9A42),
-    )
-    WidgetVisualState.WORKOUT_SOON -> ForgeWidgetPresentation(
-        title = "WORKOUT SOON",
-        message = minutesUntilWorkout?.let { "Starts in ${it.coerceAtLeast(0)} min" } ?: "I'm waiting...",
-        background = Color(0xFF5E1FB4),
-        accent = Color(0xFFFFB24A),
-    )
-    WidgetVisualState.WORKOUT_DONE -> ForgeWidgetPresentation(
-        title = "WORKOUT DONE!",
-        message = "Streak saved",
-        background = Color(0xFF118A3B),
-        accent = Color(0xFF95F27C),
-    )
-    WidgetVisualState.RECOVERY_DAY -> ForgeWidgetPresentation(
-        title = "RECOVERY DAY",
-        message = "Rest and recover",
-        background = Color(0xFF0B4C91),
-        accent = Color(0xFF8ED6FF),
-    )
-    WidgetVisualState.EARLY_WORKOUT -> ForgeWidgetPresentation(
-        title = "EARLY WORKOUT?",
-        message = "Start your workout!",
-        background = Color(0xFF7A1FC8),
-        accent = Color(0xFFFFB24A),
-    )
-    WidgetVisualState.NO_EXCUSES -> ForgeWidgetPresentation(
-        title = "NO EXCUSES.",
-        message = "Start your workout",
-        background = Color(0xFF111111),
-        accent = Color(0xFFFF6A00),
-    )
-    WidgetVisualState.NEW_PB -> ForgeWidgetPresentation(
-        title = "NEW PB!",
-        message = "Strong work",
-        background = Color(0xFF0E7F42),
-        accent = Color(0xFFFFD34D),
-    )
-    WidgetVisualState.COMEBACK -> ForgeWidgetPresentation(
-        title = "BACK ON TRACK!",
-        message = "Keep moving",
-        background = Color(0xFFFF9F0A),
-        accent = Color(0xFF4A2300),
-    )
-    WidgetVisualState.MISSION_COMPLETE -> ForgeWidgetPresentation(
-        title = "MISSION COMPLETE",
-        message = "Workout done!",
-        background = Color(0xFFD99A13),
-        accent = Color(0xFFFFFFFF),
-    )
+internal fun forgeWidgetAccent(state: WidgetState): Color = when {
+    state.primaryActionRoute == "ActiveWorkout" -> Color(0xFF9A9DFF)
+    state.isRecoveryDay -> Color(0xFF9EC5EB)
+    else -> when (state.visualState) {
+        WidgetVisualState.AT_RISK, WidgetVisualState.NO_EXCUSES -> Color(0xFFF0C486)
+        WidgetVisualState.WORKOUT_DONE, WidgetVisualState.NEW_PB,
+        WidgetVisualState.COMEBACK, WidgetVisualState.MISSION_COMPLETE -> Color(0xFFA8D9BB)
+        else -> Color(0xFF9A9DFF)
+    }
+}
+
+internal data class ForgeWidgetDay(val name: String, val completed: Boolean)
+
+internal fun forgeWidgetWeek(state: WidgetState): List<ForgeWidgetDay>? {
+    if (state.weeklyCompletion.size != 7) return null
+    val days = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+    return days.zip(state.weeklyCompletion, ::ForgeWidgetDay)
 }

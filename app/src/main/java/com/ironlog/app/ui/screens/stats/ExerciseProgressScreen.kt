@@ -10,6 +10,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ironlog.app.domain.training.TrainingSetPolicy
 import com.ironlog.app.domain.training.PersonalBestPolicy
+import com.ironlog.app.domain.training.OneRmFormula
+import com.ironlog.app.data.repository.SettingsRepository
 import com.ironlog.app.domain.training.TrackingMode
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,7 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
@@ -88,6 +90,9 @@ data class ExerciseTrendRow(
     val durationSeconds: Double? = null,
     val loadAvailable: Boolean = true,
     val volumeAvailable: Boolean = true,
+    val estimateSetWeightKg: Double? = null,
+    val estimateSetReps: Double? = null,
+    val estimateSetDate: String? = null,
 )
 
 internal data class HistorySessionRow(
@@ -128,6 +133,7 @@ fun buildExerciseTrendLocal(
     exerciseName: String,
     prResetAt: Instant? = null,
     zoneId: ZoneId = ZoneId.systemDefault(),
+    formula: OneRmFormula = OneRmFormula.EPLEY,
 ): List<ExerciseTrendRow> {
     val target = exerciseName.lowercase(Locale.US).trim()
     return history.flatMap { h ->
@@ -136,14 +142,19 @@ fun buildExerciseTrendLocal(
             if (sets.isEmpty()) return@mapNotNull null
             val mode = TrainingSetPolicy.tracking(ex)
             val timed = mode in setOf(TrackingMode.DURATION, TrackingMode.WEIGHTED_DURATION, TrackingMode.DURATION_DISTANCE)
-            val estimate = sets
+            val estimateSource = sets
                 .filter { PersonalBestPolicy.isAfterReset(it, h.date, prResetAt, zoneId) }
-                .mapNotNull { TrainingSetPolicy.estimatedOneRm(ex, it) }
-                .maxOrNull()
+                .filter { TrainingSetPolicy.estimatedOneRm(ex, it) != null }
+                .mapNotNull { set -> formula.estimate(set.weight, set.reps)?.let { set to it } }
+                .maxByOrNull { it.second }
+            val estimate = estimateSource?.second
             val load = mode in setOf(TrackingMode.LOAD_REPS, TrackingMode.ADDED_LOAD_REPS, TrackingMode.ASSISTED_REPS, TrackingMode.WEIGHTED_DURATION) ||
                 (mode == TrackingMode.UNKNOWN && ex.trackingType.isNullOrBlank())
             ExerciseTrendRow(
                 date = h.date, e1rm = estimate ?: 0.0, hasEstimate = estimate != null,
+                estimateSetWeightKg = estimateSource?.first?.weight,
+                estimateSetReps = estimateSource?.first?.reps,
+                estimateSetDate = estimateSource?.first?.let { PersonalBestPolicy.occurredAt(it, h.date, zoneId)?.toString() },
                 load = if (load) sets.maxOf { it.weight } else 0.0,
                 reps = if (timed) 0.0 else sets.map { it.reps }.average(),
                 volume = sets.sumOf { TrainingSetPolicy.externalLoadVolume(ex, it) },
@@ -206,7 +217,7 @@ internal fun computeMetricConfig(rows: List<ExerciseTrendRow>, activeTab: String
         }
         "DURATION" -> {
             val values = rows.map { it.durationSeconds ?: 0.0 }
-            MetricConfig("SESSION DURATION", "s", values, values.sum(), isBar = true)
+            MetricConfig("RANGE TOTAL DURATION", "s", values, values.sum(), isBar = true)
         }
         "REPS" -> {
             val values = rows.map { it.reps }
@@ -215,7 +226,7 @@ internal fun computeMetricConfig(rows: List<ExerciseTrendRow>, activeTab: String
         }
         "VOLUME" -> {
             val values = rows.map { convertKgToUnit(it.volume, weightUnit, 0) }
-            MetricConfig("SESSION VOLUME", weightUnit, values, values.sumOf { it }, isBar = true)
+            MetricConfig("RANGE TOTAL VOLUME", weightUnit, values, values.sumOf { it }, isBar = true)
         }
         "CONSISTENCY" -> {
             // Group sessions by ISO week and count sessions per week
@@ -246,6 +257,10 @@ fun ExerciseProgressScreen(
     val colors = useTheme()
     val context = LocalContext.current
     val csvScope = rememberCoroutineScope()
+    val formulaRepository = remember { SettingsRepository() }
+    val formulaFlow = remember(formulaRepository) { formulaRepository.observeOneRmFormula() }
+    val formula by formulaFlow.collectAsStateWithLifecycle(initialValue = OneRmFormula.EPLEY)
+
     val history by vm.history.collectAsStateWithLifecycle()
     val prResetAtEpochMs by vm.prResetAtEpochMs.collectAsStateWithLifecycle()
     val nowEpochMs by com.ironlog.app.ui.state.rememberPresentationTime()
@@ -253,11 +268,12 @@ fun ExerciseProgressScreen(
     var range by remember { mutableStateOf("ALL") }
     var showTrainingMax by remember { mutableStateOf(false) }
 
-    val trend = remember(history, exerciseName, prResetAtEpochMs) {
+    val trend = remember(history, exerciseName, prResetAtEpochMs, formula) {
         buildExerciseTrendLocal(
             history = history,
             exerciseName = exerciseName,
             prResetAt = prResetAtEpochMs?.let(Instant::ofEpochMilli),
+            formula = formula,
         )
     }
     val rows = remember(trend, range, nowEpochMs) {
@@ -266,7 +282,8 @@ fun ExerciseProgressScreen(
     val historyRows = remember(history, exerciseName, weightUnit, nowEpochMs) {
         buildSessionHistoryRows(history, exerciseName, weightUnit, Instant.ofEpochMilli(nowEpochMs))
     }
-    val tabs = remember(rows) { exerciseProgressTabs(rows) }
+    val allTimeRows = remember(trend, nowEpochMs) { filterExerciseRowsByRange(trend, null, Instant.ofEpochMilli(nowEpochMs)) }
+    val tabs = remember(allTimeRows) { exerciseProgressTabs(allTimeRows) + "REP MAX" + "RECORDS" }
     val selectedTab = activeTab.takeIf { it in tabs } ?: tabs.first()
     val metricRows = remember(rows, selectedTab) {
         rows.filter { when (selectedTab) {
@@ -294,7 +311,7 @@ fun ExerciseProgressScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.Outlined.ArrowBack, contentDescription = "Back", tint = colors.text)
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = colors.text)
             }
             Text(
                 exerciseName,
@@ -307,19 +324,19 @@ fun ExerciseProgressScreen(
             )
             // TM Calculator button
             if (rows.any { it.hasEstimate }) TextButton(onClick = { showTrainingMax = true }) {
-                Text("CALC TM", color = colors.accent, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                Text("Training max", color = colors.accent, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
             }
             // CSV export button
             IconButton(onClick = {
                 val snapshot = rows.toList()
                 csvScope.launch {
-                    val sb = StringBuilder("Date,Load ($weightUnit),Mean reps,External volume ($weightUnit),e1RM ($weightUnit),Duration (s)\n")
+                    val sb = StringBuilder("Date,Load ($weightUnit),Mean reps,External volume ($weightUnit),Estimated 1RM ${formula.label} ($weightUnit),Duration (s),Estimate source load ($weightUnit),Estimate source reps,Estimate source date\n")
                     snapshot.forEach { r ->
                         sb.append("${r.date.substringBefore('T')},")
                         sb.append("${if (r.loadAvailable) convertKgToUnit(r.load, weightUnit).toString() else ""},")
                         sb.append("${if (r.durationSeconds == null) r.reps.toString() else ""},")
                         sb.append("${if (r.volumeAvailable) convertKgToUnit(r.volume, weightUnit).toString() else ""},")
-                        sb.append("${if (r.hasEstimate) convertKgToUnit(r.e1rm, weightUnit).toString() else ""},${r.durationSeconds ?: ""}\n")
+                        sb.append("${if (r.hasEstimate) convertKgToUnit(r.e1rm, weightUnit).toString() else ""},${r.durationSeconds ?: ""},${r.estimateSetWeightKg?.let { convertKgToUnit(it, weightUnit) } ?: ""},${r.estimateSetReps ?: ""},${r.estimateSetDate ?: ""}\n")
                     }
                     val file = withContext(Dispatchers.IO) {
                         val exportDirectory = File(context.cacheDir, "exports").apply { mkdirs() }
@@ -347,7 +364,7 @@ fun ExerciseProgressScreen(
                     title = "Ironlog Exercise Progress",
                     headline = exerciseName,
                     metrics = listOf(
-                        ShareService.ShareMetric("Best e1RM", rows.filter { it.hasEstimate }.maxByOrNull { it.e1rm }?.let { formatWeightFromKg(it.e1rm, weightUnit) } ?: "Not estimated"),
+                        ShareService.ShareMetric("Est. 1RM (${formula.label})", rows.filter { it.hasEstimate }.maxByOrNull { it.e1rm }?.let { formatWeightFromKg(it.e1rm, weightUnit) } ?: "Not estimated"),
                         ShareService.ShareMetric("Top load", latest?.takeIf { it.loadAvailable }?.let { formatWeightFromKg(it.load, weightUnit) } ?: "Not applicable"),
                         ShareService.ShareMetric("Sessions", rows.size.toString()),
                     ),
@@ -397,7 +414,55 @@ fun ExerciseProgressScreen(
         }
 
         // ── Content ─────────────────────────────────────────────────────────
-        if (selectedTab == "HISTORY") {
+        if (selectedTab == "REP MAX") {
+            val repRecords = remember(history, exerciseName, prResetAtEpochMs, nowEpochMs) {
+                achievedRepRecords(history, exerciseName, prResetAtEpochMs?.let(Instant::ofEpochMilli), Instant.ofEpochMilli(nowEpochMs))
+            }
+            LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 80.dp),
+                verticalArrangement = appSpacedBy(12.dp)) {
+                item {
+                    Text("Achieved rep records", color = colors.text, fontWeight = FontWeight.Bold)
+                    Text("Heaviest recorded working set at exactly each rep count. All time in the current PR era; equipment stays separate.", color = colors.muted)
+                }
+                items(REP_RECORD_COUNTS) { reps ->
+                    val matches = repRecords.filter { it.reps == reps }
+                    Column(Modifier.fillMaxWidth().background(colors.card, RoundedCornerShape(16.dp)).padding(16.dp),
+                        verticalArrangement = appSpacedBy(6.dp)) {
+                        Text("${reps}RM · achieved", color = colors.accent, fontWeight = FontWeight.Bold)
+                        if (matches.isEmpty()) Text("No exact $reps-rep working set recorded", color = colors.muted)
+                        matches.forEach { record ->
+                            Text("${formatWeightFromKg(record.weightKg, weightUnit)} × $reps · ${record.equipment}", color = colors.text)
+                            Text(formatDateFull(record.occurredAt.toString()), color = colors.muted)
+                        }
+                    }
+                }
+            }
+        } else if (selectedTab == "RECORDS") {
+            val records = remember(history, exerciseName, prResetAtEpochMs, nowEpochMs) {
+                com.ironlog.app.domain.training.PersonalRecordEngine.project(history,
+                    prResetAtEpochMs?.let(Instant::ofEpochMilli), Instant.ofEpochMilli(nowEpochMs))
+                    .filter { it.exerciseName.equals(exerciseName, true) }.asReversed()
+            }
+            LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                if (records.isEmpty()) item { Text("No comparable recorded working sets yet.", color = colors.muted) }
+                items(records, key = { it.identity }) { record ->
+                    Column(Modifier.fillMaxWidth().background(colors.card, RoundedCornerShape(16.dp)).padding(16.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                        Text(if (record.key.kind == com.ironlog.app.domain.training.PersonalRecordKind.ESTIMATED_ONE_RM) "Estimated 1RM · Epley PR policy" else record.key.kind.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }, color = colors.accent)
+                        val value = when (record.key.kind) {
+                            com.ironlog.app.domain.training.PersonalRecordKind.ESTIMATED_ONE_RM,
+                            com.ironlog.app.domain.training.PersonalRecordKind.HEAVIEST_LOAD,
+                            com.ironlog.app.domain.training.PersonalRecordKind.LEAST_ASSISTANCE -> com.ironlog.app.util.formatWeightFromKg(record.value, weightUnit)
+                            com.ironlog.app.domain.training.PersonalRecordKind.LONGEST_DURATION -> "${record.value.toInt()} seconds"
+                            com.ironlog.app.domain.training.PersonalRecordKind.FARTHEST_DISTANCE -> "${record.value} km"
+                            else -> "${record.value.toInt()} reps"
+                        }
+                        Text(value + if (record.isImprovement) " · Record improved" else " · Baseline", color = colors.text, fontSize = 20.sp)
+                        Text(listOfNotNull(record.key.equipment, record.key.comparisonLoadKg?.let { "at ${com.ironlog.app.util.formatWeightFromKg(it, weightUnit)}" }, record.key.comparisonReps?.let { "${it.toInt()} reps" }).joinToString(" · "), color = colors.subtext)
+                        Text(record.occurredAt.atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString(), color = colors.muted)
+                    }
+                }
+            }
+        } else if (selectedTab == "HISTORY") {
             if (historyRows.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("No data for this exercise yet.", color = colors.muted, fontSize = IronLogType.body.fontSize.sp)
@@ -419,6 +484,16 @@ fun ExerciseProgressScreen(
             ) {
                 // Hero card
                 HeroMetricCard(activeMetric, metricRows.size)
+                if (selectedTab == "E1RM") {
+                    Text("Estimated 1RM · ${formula.label} · change formula in Settings → Training", color = colors.muted)
+                    val bestEstimate = metricRows.filter { it.hasEstimate }.maxByOrNull { it.e1rm }
+                    if (bestEstimate?.estimateSetWeightKg != null && bestEstimate.estimateSetReps != null) {
+                        Text("Supporting set: ${formatWeightFromKg(bestEstimate.estimateSetWeightKg, weightUnit)} × ${roundMetric(bestEstimate.estimateSetReps)} · ${formatDateFull(bestEstimate.estimateSetDate ?: bestEstimate.date)}",
+                            color = colors.subtext)
+                    }
+                    Text("A formula estimate, not an achieved 1RM. Accuracy varies with reps and effort.", color = colors.muted)
+                }
+
 
                 // Chart — bar for VOLUME, line for everything else
                 if (activeMetric.isBar) {
@@ -469,7 +544,7 @@ fun ExerciseProgressScreen(
                     Text("No e1RM data yet for $exerciseName.")
                 } else {
                     Text(
-                        "Latest e1RM: ${formatWeightFromKg(baseKg, weightUnit)}\n" +
+                        "Latest estimated 1RM (${formula.label}): ${formatWeightFromKg(baseKg, weightUnit)}\n" +
                             "85% TM: ${formatWeightFromKg(baseKg * 0.85, weightUnit)}\n" +
                             "90% TM: ${formatWeightFromKg(baseKg * 0.90, weightUnit)}\n" +
                             "95% TM: ${formatWeightFromKg(baseKg * 0.95, weightUnit)}",
@@ -501,8 +576,8 @@ private fun HeroMetricCard(metric: MetricConfig, sessionCount: Int) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = appSpacedBy(4.dp),
     ) {
-        Text(metric.label, color = c.muted, fontSize = IronLogType.micro.fontSize.sp, letterSpacing = 2.6.sp)
-        Text(statStr, color = c.accent, fontWeight = FontWeight.Black, fontSize = IronLogType.display.fontSize.sp)
+        Text(metric.label, color = c.muted, fontSize = IronLogType.micro.fontSize.sp, letterSpacing = 0.sp)
+        Text(statStr, color = c.accent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.display.fontSize.sp)
         Text(
             "$sessionCount session${if (sessionCount == 1) "" else "s"} in selected range",
             color = c.muted,
@@ -633,8 +708,8 @@ private fun SessionHistoryRow(row: HistorySessionRow) {
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("BEST", color = c.muted, fontSize = IronLogType.micro.fontSize.sp, letterSpacing = 2.sp)
-                Text(row.bestSetStr, color = c.accent, fontWeight = FontWeight.Black, fontSize = IronLogType.meta.fontSize.sp)
+                Text("Best", color = c.muted, fontSize = IronLogType.micro.fontSize.sp, letterSpacing = 0.sp)
+                Text(row.bestSetStr, color = c.accent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.meta.fontSize.sp)
             }
         }
     }

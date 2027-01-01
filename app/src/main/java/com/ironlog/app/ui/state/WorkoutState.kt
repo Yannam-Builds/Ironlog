@@ -31,6 +31,11 @@ data class GhostData(
     val sets: List<GhostSet> = emptyList(),
     val date: String? = null,
     val previousNote: String = "",
+    val sourceWorkoutId: String? = null,
+    val sourceExerciseRowId: String? = null,
+    val planDayUid: String? = null,
+    val imported: Boolean = false,
+    val tracking: com.ironlog.app.domain.training.TrackingMode = com.ironlog.app.domain.training.TrackingMode.UNKNOWN,
 )
 
 @Immutable
@@ -48,7 +53,7 @@ data class RestTimerState(
 
 /** Session-only override of the plan target (sets × reps) for a single exercise. */
 @Immutable
-data class TargetOverride(val sets: Int, val reps: Int)
+data class TargetOverride(val sets: Int, val reps: Int, val range: com.ironlog.app.domain.training.RepTarget? = null)
 
 /** A generated warmup target that is not a completed set until the athlete logs it. */
 @Immutable
@@ -128,7 +133,7 @@ sealed interface WorkoutAction {
         val addedSeconds: Int = 0,
     ) : WorkoutAction
     data class QuickAddSet(val exIndex: Int) : WorkoutAction
-    data class SwapExercise(val exIndex: Int, val exercise: Any) : WorkoutAction
+    data class SwapExercise(val exIndex: Int, val exercise: com.ironlog.app.data.model.LegacyExerciseShape, val baseCount: Int) : WorkoutAction
     data class SetPbNotif(val message: String?) : WorkoutAction
     data class QueueWarmups(val exIndex: Int, val warmups: List<PendingWarmup>) : WorkoutAction
     data class LogPendingWarmup(val exIndex: Int, val pendingId: String) : WorkoutAction
@@ -140,7 +145,7 @@ sealed interface WorkoutAction {
     data class RemoveExercise(val exIndex: Int, val baseExercisesCount: Int = 0, val removedBaseIndex: Int? = null) : WorkoutAction
     data class HydrateState(val payload: WorkoutState?) : WorkoutAction
     /** GAP-23: Override the plan target for this exercise for the current session only. */
-    data class OverrideTarget(val exIndex: Int, val sets: Int, val reps: Int) : WorkoutAction
+    data class OverrideTarget(val exIndex: Int, val sets: Int, val reps: Int, val range: com.ironlog.app.domain.training.RepTarget? = null) : WorkoutAction
 }
 
 fun genId(): String = UUID.randomUUID().toString().replace("-", "").take(12)
@@ -176,8 +181,12 @@ fun workoutReducer(state: WorkoutState, action: WorkoutAction, nowMs: Long = Sys
     is WorkoutAction.DeleteSet -> {
         val sets = state.setLog[action.exIndex].orEmpty().toMutableList()
         if (action.setIndex !in sets.indices) state else {
+            val removedTrigger = action.setIndex == sets.lastIndex && state.restTimer.triggerExIndex == action.exIndex
             sets.removeAt(action.setIndex)
-            state.copy(setLog = state.setLog + (action.exIndex to sets))
+            state.copy(
+                setLog = state.setLog + (action.exIndex to sets),
+                restTimer = if (removedTrigger) state.restTimer.copy(triggerExIndex = null) else state.restTimer,
+            )
         }
     }
 
@@ -265,7 +274,25 @@ fun workoutReducer(state: WorkoutState, action: WorkoutAction, nowMs: Long = Sys
         val last = state.setLog[action.exIndex].orEmpty().lastOrNull()
         if (last == null) state else state.copy(inputs = state.inputs + (action.exIndex to WorkoutInput(last.weight.toCleanString(), last.reps.toCleanString())))
     }
-    is WorkoutAction.SwapExercise -> state.copy(swappedExercises = state.swappedExercises + (action.exIndex to action.exercise))
+    is WorkoutAction.SwapExercise -> {
+        val index = action.exIndex
+        val replacement = action.exercise
+        state.copy(
+            swappedExercises = state.swappedExercises + (index to replacement),
+            addedExercises = state.addedExercises.mapIndexed { offset, entry ->
+                if (action.baseCount + offset != index) entry else entry.copy(
+                    exerciseId = replacement.id.ifBlank { replacement.exerciseId },
+                    name = replacement.name, trackingType = replacement.trackingType, equipment = replacement.equipment,
+                )
+            },
+            // A restored draft can still refer to a deleted set. Preserve the timer, never relabel it.
+            restTimer = if (state.restTimer.triggerExIndex == index) state.restTimer.copy(triggerExIndex = null) else state.restTimer,
+            inputs = state.inputs - index,
+            ghostData = state.ghostData - index,
+            targetOverrides = state.targetOverrides - index,
+            pendingWarmups = state.pendingWarmups - index,
+        )
+    }
     is WorkoutAction.SetPbNotif -> state.copy(pbNotif = action.message)
     is WorkoutAction.QueueWarmups -> {
         if (action.warmups.isEmpty()) state else state.copy(
@@ -308,7 +335,7 @@ fun workoutReducer(state: WorkoutState, action: WorkoutAction, nowMs: Long = Sys
             val first = ghost.sets.firstOrNull()
             if (first != null) {
                 newInputs[idx] = WorkoutInput(
-                    weight = if (first.weight > 0) convertKgToUnit(first.weight, action.weightUnit, if (action.weightUnit == "lbs") 0 else 1).toCleanString() else "",
+                      weight = com.ironlog.app.domain.training.PreviousPerformancePolicy.inputLoad(first.weight, action.weightUnit, ghost.tracking),
                     reps = if (first.reps > 0) first.reps.toCleanString() else "",
                 )
             }
@@ -342,11 +369,14 @@ fun workoutReducer(state: WorkoutState, action: WorkoutAction, nowMs: Long = Sys
             swappedExercises = reIndex(state.swappedExercises),
             targetOverrides = reIndex(state.targetOverrides),
             pendingWarmups = reIndex(state.pendingWarmups),
+            restTimer = state.restTimer.copy(triggerExIndex = state.restTimer.triggerExIndex?.let {
+                when { it == exIdx -> null; it > exIdx -> it - 1; else -> it }
+            }),
             removedBaseExerciseIndices = newRemovedBaseIndices,
         )
     }
     is WorkoutAction.HydrateState -> (action.payload ?: WorkoutState()).copy(ghostData = state.ghostData, pbNotif = null)
-    is WorkoutAction.OverrideTarget -> state.copy(targetOverrides = state.targetOverrides + (action.exIndex to TargetOverride(action.sets, action.reps)))
+    is WorkoutAction.OverrideTarget -> state.copy(targetOverrides = state.targetOverrides + (action.exIndex to TargetOverride(action.sets, action.reps, action.range)))
 }
 
 private fun updateLoggedSet(state: WorkoutState, exIndex: Int, setIndex: Int, transform: (LoggedSet) -> LoggedSet): WorkoutState {

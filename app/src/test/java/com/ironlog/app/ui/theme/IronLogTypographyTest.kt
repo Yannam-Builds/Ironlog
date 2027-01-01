@@ -18,7 +18,7 @@ class IronLogTypographyTest {
         styles.forEach { assertEquals(selection.fontFamily(), it.fontFamily); assertEquals(FontSynthesis.None, it.fontSynthesis) }
         assertEquals(350, typography.bodyMedium.fontWeight?.weight)
         assertEquals(450, typography.labelLarge.fontWeight?.weight)
-        assertEquals(450, typography.headlineLarge.fontWeight?.weight)
+        assertEquals(600, typography.headlineLarge.fontWeight?.weight)
     }
 
     @Test fun `regular and bold label roles do not inherit heading weights`() {

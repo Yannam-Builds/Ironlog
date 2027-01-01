@@ -1,9 +1,13 @@
 package com.ironlog.app.domain.intelligence
 
 import com.ironlog.app.ui.model.HistoryEntry
+import com.ironlog.app.domain.ai.AI_PLAN_TRACKING_TYPE_OPTIONS
 import com.ironlog.app.domain.gamification.parseHistoryInstant
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
+import io.ktor.client.plugins.ResponseException
+import io.ktor.client.statement.bodyAsText
+import kotlinx.coroutines.CancellationException
 import io.ktor.client.engine.android.Android
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.get
@@ -36,6 +40,7 @@ object CloudAiEngine {
 
     private val client = HttpClient(Android) {
         install(ContentNegotiation) { json(json) }
+        followRedirects = false // Never forward BYOK credentials to a redirected host.
         expectSuccess = true   // throw ResponseException on non-2xx so callers get a status-code error
         engine {
             connectTimeout = 30_000
@@ -52,8 +57,9 @@ object CloudAiEngine {
     private data class OpenAiRequest(
         val model: String,
         val messages: List<ChatMessage>,
-        val max_tokens: Int = 1024,
-        val temperature: Double = 0.7,
+        val max_tokens: Int? = null,
+        val max_completion_tokens: Int? = null,
+        val temperature: Double? = null,
         val response_format: ResponseFormat? = null,
     )
 
@@ -64,7 +70,7 @@ object CloudAiEngine {
     private data class AnthropicRequest(
         val model: String,
         val messages: List<ChatMessage>,
-        val max_tokens: Int = 1024,
+        val max_tokens: Int,
         val temperature: Double = 0.7,
         val system: String? = null,
     )
@@ -82,7 +88,7 @@ object CloudAiEngine {
         apiFormat: String,
     ): Result<List<String>> = runCatching {
         val url = if (apiFormat == "anthropic")
-            "https://api.anthropic.com/v1/models"
+            validatedProviderUrl(baseUrl.ifBlank { "https://api.anthropic.com/v1" }, "models")
         else
             validatedProviderUrl(baseUrl, "models")
 
@@ -103,7 +109,7 @@ object CloudAiEngine {
     // ── Connection verification ───────────────────────────────────────────────
 
     /**
-     * Fires a minimal request (max_tokens=1) to verify the key and endpoint work.
+     * Fires a minimal model-compatible request to verify the key and endpoint work.
      * Returns Result.success(Unit) on any 2xx, Result.failure otherwise.
      */
     suspend fun verify(
@@ -113,7 +119,7 @@ object CloudAiEngine {
         apiFormat: String,
     ): Result<Unit> = runCatching {
         if (apiFormat == "anthropic") {
-            client.post("https://api.anthropic.com/v1/messages") {
+            client.post(validatedProviderUrl(baseUrl.ifBlank { "https://api.anthropic.com/v1" }, "messages")) {
                 header("x-api-key", apiKey)
                 header("anthropic-version", "2023-06-01")
                 contentType(ContentType.Application.Json)
@@ -125,16 +131,7 @@ object CloudAiEngine {
                 ))
             }
         } else {
-            client.post(validatedProviderUrl(baseUrl, "chat/completions")) {
-                header("Authorization", "Bearer $apiKey")
-                contentType(ContentType.Application.Json)
-                setBody(OpenAiRequest(
-                    model = modelName,
-                    messages = listOf(ChatMessage("user", "Reply OK.")),
-                    max_tokens = 8,
-                    temperature = 0.0,
-                ))
-            }
+            postOpenAi(baseUrl, apiKey, modelName, listOf(ChatMessage("user", "Reply OK.")), 64, 0.0, false)
         }
         Unit
     }.onFailure { Timber.w(it, "verify failed") }
@@ -157,7 +154,7 @@ Based on these muscle group recovery scores, give ONE actionable recommendation 
 Recovery: $readinessText
 Rules: under 60 words, plain text only, no markdown, no bullet points."""
         return runCatching { chat(baseUrl, apiKey, modelName, apiFormat, prompt) }
-            .getOrElse { Timber.w(it, "askRecovery failed"); "" }
+            .getOrElse { if (it is CancellationException) throw it; Timber.w(it, "askRecovery failed"); "" }
     }
 
     suspend fun askSplitSuggestion(
@@ -184,7 +181,7 @@ Suggest a $weeklyGoalDays-day weekly split optimised for $goal in 3–4 sentence
 The athlete has recently trained: $recentMuscles.
 Be specific (Push/Pull/Legs, Upper/Lower, etc.). Under 80 words. Plain text only, no markdown."""
         return runCatching { chat(baseUrl, apiKey, modelName, apiFormat, prompt) }
-            .getOrElse { Timber.w(it, "askSplitSuggestion failed"); "" }
+            .getOrElse { if (it is CancellationException) throw it; Timber.w(it, "askSplitSuggestion failed"); "" }
     }
 
     suspend fun askDayEvaluation(
@@ -207,7 +204,7 @@ Be specific (Push/Pull/Legs, Upper/Lower, etc.). Under 80 words. Plain text only
 Evaluate this "$dayName" session for $goal: $exList.
 Note any imbalances or missing movement patterns in 2–3 sentences. Under 70 words. Plain text only."""
         return runCatching { chat(baseUrl, apiKey, modelName, apiFormat, prompt) }
-            .getOrElse { Timber.w(it, "askDayEvaluation failed"); "" }
+            .getOrElse { if (it is CancellationException) throw it; Timber.w(it, "askDayEvaluation failed"); "" }
     }
 
     suspend fun askProgressionExplanation(
@@ -220,11 +217,12 @@ Note any imbalances or missing movement patterns in 2–3 sentences. Under 70 wo
         recentReps: Int,
         trend: String,
         policy: ResolvedProgressionPolicy = ResolvedProgressionPolicy.conservativeDefault(),
+        weightUnit: String = "kg",
     ): String {
         if (apiKey.isBlank() || baseUrl.isBlank()) return "Configure your Cloud AI key in Settings."
-        val prompt = buildProgressionExplanationPrompt(exerciseName, recentWeightKg, recentReps, trend, policy)
+        val prompt = buildProgressionExplanationPrompt(exerciseName, recentWeightKg, recentReps, trend, policy, weightUnit)
         return runCatching { chat(baseUrl, apiKey, modelName, apiFormat, prompt) }
-            .getOrElse { Timber.w(it, "askProgressionExplanation failed"); "" }
+            .getOrElse { if (it is CancellationException) throw it; Timber.w(it, "askProgressionExplanation failed"); "" }
     }
 
     suspend fun generatePlanJson(
@@ -299,7 +297,7 @@ Output a single JSON object matching this schema exactly — no deviations, no e
             "secondaryMuscles": ["<optional secondary muscle group names>"],
             "equipment": "<Barbell | Dumbbell | Cable | Machine | Bodyweight | Band | Kettlebell | Other>",
             "category": "<strength | cardio | stretching>",
-            "trackingType": "<weight_reps | reps_only | duration | distance | weight_duration>",
+            "trackingType": "<${AI_PLAN_TRACKING_TYPE_OPTIONS}>",
             "movementPattern": "<hinge | squat | push | pull | carry | lunge | rotation | isolation | conditioning>",
             "difficulty": "<beginner | intermediate | advanced | expert>",
             "isBodyweight": <true | false>,
@@ -338,19 +336,13 @@ $catalog
 """.trimIndent()
 
         return runCatching {
-            val first = runCatching {
-                chatWithSystem(baseUrl, apiKey, modelName, apiFormat, systemPrompt, promptWithCatalog, maxTokens = 8192, temperature = 0.05, jsonMode = true)
-            }.getOrElse {
-                // Some OpenAI-compatible providers reject response_format even when
-                // their chat-completions endpoint otherwise works.
-                chatWithSystem(baseUrl, apiKey, modelName, apiFormat, systemPrompt, promptWithCatalog, maxTokens = 8192, temperature = 0.05, jsonMode = false)
-            }
+            val first = chatWithSystem(baseUrl, apiKey, modelName, apiFormat, systemPrompt, promptWithCatalog, maxTokens = 8192, temperature = 0.05, jsonMode = true)
             if (isStructurallyValidGeneratedPlan(first, safeDays)) return@runCatching first
 
             val retryPrompt = "$promptWithCatalog\n\nVALIDATION RETRY: Regenerate from scratch. The prior response did not contain exactly $safeDays complete schema-valid days. Self-check every required field before returning only the raw JSON object."
             val retry = chatWithSystem(baseUrl, apiKey, modelName, apiFormat, systemPrompt, retryPrompt, maxTokens = 8192, temperature = 0.0, jsonMode = false)
             retry.takeIf { isStructurallyValidGeneratedPlan(it, safeDays) } ?: first
-        }.getOrElse { Timber.e(it, "generatePlanJson failed"); "" }
+        }.getOrElse { if (it is CancellationException) throw it; Timber.e(it, "generatePlanJson failed"); "" }
     }
 
     internal fun isStructurallyValidGeneratedPlan(response: String, expectedDays: Int): Boolean = runCatching {
@@ -414,7 +406,7 @@ Summarise this athlete's training stats in 1-2 upbeat sentences. Mention highlig
 Stats: $totalSessions sessions total, $streak-day streak, $totalSets total sets, avg session ${avgDurationMin}min, top exercise: $topExercise, weight unit: $weightUnit.
 Under 60 words. Plain text only. No markdown."""
         return runCatching { chat(baseUrl, apiKey, modelName, apiFormat, prompt) }
-            .getOrElse { Timber.w(it, "askStatsSummary failed"); "" }
+            .getOrElse { if (it is CancellationException) throw it; Timber.w(it, "askStatsSummary failed"); "" }
     }
 
     // ── Private HTTP helpers ──────────────────────────────────────────────────
@@ -448,7 +440,7 @@ Under 60 words. Plain text only. No markdown."""
         temperature: Double = 0.7,
         jsonMode: Boolean = false,
     ): String = if (apiFormat == "anthropic")
-        chatAnthropic(apiKey, modelName, systemPrompt, userPrompt, maxTokens, temperature)
+        chatAnthropic(baseUrl, apiKey, modelName, systemPrompt, userPrompt, maxTokens, temperature)
     else
         chatOpenAi(baseUrl, apiKey, modelName, systemPrompt, userPrompt, maxTokens, temperature, jsonMode)
 
@@ -466,24 +458,44 @@ Under 60 words. Plain text only. No markdown."""
             if (!systemPrompt.isNullOrBlank()) add(ChatMessage("system", systemPrompt))
             add(ChatMessage("user", userPrompt))
         }
-        val response: JsonObject = client.post(validatedProviderUrl(baseUrl, "chat/completions")) {
-            header("Authorization", "Bearer $apiKey")
-            contentType(ContentType.Application.Json)
-            setBody(OpenAiRequest(
-                model = modelName,
-                messages = messages,
-                max_tokens = maxTokens,
-                temperature = temperature,
-                response_format = if (jsonMode) ResponseFormat("json_object") else null,
-            ))
-        }.body()
+        val response = postOpenAi(baseUrl, apiKey, modelName, messages, maxTokens, temperature, jsonMode)
         return response["choices"]?.jsonArray
             ?.firstOrNull()?.jsonObject?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.content
             ?.trim()
             ?: error("Empty OpenAI response")
     }
 
+    private suspend fun postOpenAi(
+        baseUrl: String, apiKey: String, modelName: String, messages: List<ChatMessage>,
+        maxTokens: Int, temperature: Double, jsonMode: Boolean,
+    ): JsonObject {
+        val url = validatedProviderUrl(baseUrl, "chat/completions")
+        var options = CloudRequestPolicy.initial(modelName, jsonMode)
+        // At most three parameter-specific corrections; no auth/network/status retries.
+        repeat(4) { attempt ->
+            try {
+                return client.post(url) {
+                    header("Authorization", "Bearer $apiKey")
+                    contentType(ContentType.Application.Json)
+                    setBody(OpenAiRequest(
+                        model = modelName, messages = messages,
+                        max_tokens = if (options.completionTokenLimit) null else maxTokens,
+                        max_completion_tokens = if (options.completionTokenLimit) maxTokens else null,
+                        temperature = if (options.includeTemperature) temperature else null,
+                        response_format = if (options.jsonMode) ResponseFormat("json_object") else null,
+                    ))
+                }.body()
+            } catch (error: ResponseException) {
+                val retry = CloudRequestPolicy.retry(error.response.status.value, error.response.bodyAsText(), options)
+                if (attempt == 3 || retry == null) throw error
+                options = retry
+            }
+        }
+        error("Cloud AI compatibility retries exhausted")
+    }
+
     private suspend fun chatAnthropic(
+        baseUrl: String,
         apiKey: String,
         modelName: String,
         systemPrompt: String?,
@@ -491,7 +503,7 @@ Under 60 words. Plain text only. No markdown."""
         maxTokens: Int,
         temperature: Double,
     ): String {
-        val response: JsonObject = client.post("https://api.anthropic.com/v1/messages") {
+        val response: JsonObject = client.post(validatedProviderUrl(baseUrl.ifBlank { "https://api.anthropic.com/v1" }, "messages")) {
             header("x-api-key", apiKey)
             header("anthropic-version", "2023-06-01")
             contentType(ContentType.Application.Json)

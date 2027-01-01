@@ -56,7 +56,7 @@ class CardShineInstrumentedTest {
                                     goalModeLabel = "Hypertrophy", activePlanName = "Shine QA",
                                     avgDurationMin = 45,
                                     planDays = listOf(UiPlanDay(id = "legs", name = "Legs")),
-                                    recommendedDayId = "legs",
+                                    recommendedDayId = "legs", motionAllowed = true,
                                 )
                             }
                         }
@@ -67,6 +67,8 @@ class CardShineInstrumentedTest {
         awaitAppliedToggle(true, committedEnabled)
         val originalBounds = compose.onNodeWithTag("shine-card").getUnclippedBoundsInRoot()
         val initial = pixels()
+        // The capped sweep reads elapsedRealtime, independent of the Compose frame clock.
+        Thread.sleep(1_500)
         compose.mainClock.advanceTimeBy(1_500)
         assertFalse("Default-on shine must move", initial.contentEquals(pixels()))
 
@@ -74,6 +76,8 @@ class CardShineInstrumentedTest {
         awaitAppliedToggle(false, committedEnabled)
         compose.onNodeWithText("Animated card shine").assertIsOff()
         val off = pixels()
+        // The capped sweep reads elapsedRealtime, independent of the Compose frame clock.
+        Thread.sleep(1_500)
         compose.mainClock.advanceTimeBy(1_500)
         assertArrayEquals("Off must stop changing card pixels", off, pixels())
         assertEquals(originalBounds, compose.onNodeWithTag("shine-card").getUnclippedBoundsInRoot())
@@ -81,6 +85,8 @@ class CardShineInstrumentedTest {
         compose.onNodeWithText("Animated card shine").performClick()
         awaitAppliedToggle(true, committedEnabled)
         val restarted = pixels()
+        // The capped sweep reads elapsedRealtime, independent of the Compose frame clock.
+        Thread.sleep(1_500)
         compose.mainClock.advanceTimeBy(1_500)
         assertFalse("Turning on must restart the shine", restarted.contentEquals(pixels()))
         assertEquals(originalBounds, compose.onNodeWithTag("shine-card").getUnclippedBoundsInRoot())

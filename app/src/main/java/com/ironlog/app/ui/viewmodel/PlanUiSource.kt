@@ -1,11 +1,11 @@
 package com.ironlog.app.ui.viewmodel
 
+import com.ironlog.app.data.objectbox.DatabaseIo
 import com.ironlog.app.data.repository.ExerciseRepository
 import com.ironlog.app.data.repository.PlanRepository
 import com.ironlog.app.ui.model.UiPlan
 import com.ironlog.app.ui.model.UiPlanDay
 import com.ironlog.app.ui.model.UiPlanExercise
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -23,9 +23,9 @@ class RepositoryPlanUiSource(
     private val exerciseRepo: ExerciseRepository = ExerciseRepository(),
 ) : PlanUiSource {
     override fun observe(): Flow<List<UiPlan>> = plansRepo.getPlansFlow()
-        .map { snapshot() }.flowOn(Dispatchers.IO)
+        .map { snapshot() }.flowOn(DatabaseIo)
 
-    override suspend fun snapshot(): List<UiPlan> = withContext(Dispatchers.IO) {
+    override suspend fun snapshot(): List<UiPlan> = withContext(DatabaseIo) {
         plansRepo.ensureActivePlanIfNeeded()
         val planRows = plansRepo.getPlansFlow().first()
         val exerciseIndex = exerciseRepo.getExercisesSnapshot().associateBy { it.id }

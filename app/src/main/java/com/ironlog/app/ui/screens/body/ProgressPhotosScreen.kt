@@ -1,5 +1,7 @@
-﻿package com.ironlog.app.ui.screens.body
+package com.ironlog.app.ui.screens.body
 
+import androidx.core.graphics.scale
+import androidx.compose.runtime.mutableFloatStateOf
 import com.ironlog.app.ui.theme.appGapDp
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
@@ -47,6 +49,7 @@ import androidx.compose.material3.Slider
 import com.ironlog.app.ui.theme.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,6 +81,7 @@ import com.ironlog.app.data.objectbox.ProgressPhotoEntity
 import com.ironlog.app.data.objectbox.ProgressPhotoEntity_
 import com.ironlog.app.data.objectbox.newUid
 import com.ironlog.app.data.photos.ProgressPhotoStorage
+import com.ironlog.app.data.repository.ImportExportRepository
 import com.ironlog.app.services.ShareService
 import com.ironlog.app.ui.components.ScreenHeader
 import com.ironlog.app.ui.context.useTheme
@@ -111,6 +115,13 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val photoBox = remember { ObjectBox.store.boxFor(ProgressPhotoEntity::class.java) }
     var rows by remember { mutableStateOf<List<ProgressPhotoEntity>>(emptyList()) }
+    var ownedFiles by remember { mutableStateOf<Map<String, File?>>(emptyMap()) }
+    val photoSettings = remember { com.ironlog.app.data.repository.SettingsRepository() }
+    val photoUnit by produceState("kg", photoSettings) {
+        photoSettings.observeStrings(setOf("ironlog_settings")).collect { settings ->
+            value = runCatching { org.json.JSONObject(settings["ironlog_settings"].orEmpty()).optString("weightUnit", "kg") }.getOrDefault("kg")
+        }
+    }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingPhotoDate by remember { mutableStateOf<LocalDate?>(null) }
     var showAddPhotoDialog by remember { mutableStateOf<LocalDate?>(null) }
@@ -122,7 +133,10 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
     var photoError by remember { mutableStateOf<String?>(null) }
     var isDeleting by remember { mutableStateOf(false) }
     val photoStorage = remember(context) { ProgressPhotoStorage(context.filesDir, "${context.packageName}.fileprovider") }
+    val backups = remember { ImportExportRepository() }
     var showClearAllConfirm by remember { mutableStateOf(false) }
+    var showDeleteRecoveryConfirm by remember { mutableStateOf(false) }
+    var hasRecoveryCopies by remember { mutableStateOf(false) }
     var isExportingZip by remember { mutableStateOf(false) }
     // Calendar state
     var calendarMonth by remember { mutableStateOf(YearMonth.now()) }
@@ -132,10 +146,15 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
     var compareDateB by remember { mutableStateOf<LocalDate?>(null) }
 
     suspend fun refresh() {
-        val loaded = withContext(Dispatchers.IO) {
-            photoBox.query().orderDesc(ProgressPhotoEntity_.takenAt).build().use { it.find() }
+        val loadedState = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
+            val entries = ObjectBox.store.callInReadTx { photoBox.query().orderDesc(ProgressPhotoEntity_.takenAt).build().use { it.find() } }
+            entries to entries.associate { it.uid to photoStorage.ownedFile(it.fileUri)?.takeIf(File::isFile) }
         }
+        val recoveryCopies = backups.hasRecoveryPhotoCopies()
         withContext(Dispatchers.Main) {
+            hasRecoveryCopies = recoveryCopies
+            ownedFiles = loadedState.second
+            val loaded = loadedState.first
             rows = loaded
             selectedA = selectedA?.let { selected -> loaded.firstOrNull { it.uid == selected.uid } }
             selectedB = selectedB?.let { selected -> loaded.firstOrNull { it.uid == selected.uid } }
@@ -151,17 +170,36 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
         }
     }
 
+    suspend fun persistPhotoRecord(uri: Uri, takenAt: Long, now: Long) {
+        var saved = false
+        try {
+            require(takenAt <= now) { "Choose today or an earlier photo date." }
+            photoBox.put(ProgressPhotoEntity().apply {
+                uid = newUid(); fileUri = uri.toString(); this.takenAt = takenAt
+                bodyweight = photoBodyweightTag(takenAt); createdAt = now; updatedAt = now; notes = ""
+            })
+            saved = true
+            refresh()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (failure: Exception) {
+            if (!saved) withContext(com.ironlog.app.data.objectbox.DatabaseIo) { photoStorage.deleteOwnedReference(uri.toString()) }
+            withContext(Dispatchers.Main) {
+                photoError = if (saved) "Photo saved, but the list could not refresh. Reopen this screen." else failure.message ?: "Could not save this photo. The original is unchanged."
+            }
+        }
+    }
+
     fun deletePhotos(targets: List<ProgressPhotoEntity>) {
         if (isDeleting) return
         isDeleting = true
         photoError = null
         scope.launch {
             try {
-                val result = withContext(Dispatchers.IO) {
+                val result = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
                     photoStorage.deletePhotos(targets) { photoBox.remove(it) }
                 }
                 refresh()
-                val orphanFailures = withContext(Dispatchers.IO) {
+                val orphanFailures = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
                     photoStorage.reconcileOrphans(rows.map { it.fileUri }, System.currentTimeMillis() - 86_400_000L)
                 }
                 if (result.failedPhotoIds.isNotEmpty() || orphanFailures.isNotEmpty()) {
@@ -206,7 +244,7 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
         if (uri == null) return@rememberLauncherForActivityResult
         val dateForPhoto = pendingPhotoDate
         pendingPhotoDate = null
-        scope.launch(Dispatchers.IO) {
+        scope.launch(com.ironlog.app.data.objectbox.DatabaseIo) {
             runCatching {
                 context.contentResolver.takePersistableUriPermission(
                     uri,
@@ -223,17 +261,7 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
                 withContext(Dispatchers.Main) { photoError = "Could not copy this photo. The original has not been changed." }
                 return@launch
             }
-            photoBox.put(
-                ProgressPhotoEntity().apply {
-                    uid = newUid()
-                    fileUri = savedUri.toString()
-                    this.takenAt = takenAt
-                    createdAt = now
-                    updatedAt = now
-                    notes = ""
-                },
-            )
-            refresh()
+            persistPhotoRecord(savedUri, takenAt, now)
         }
     }
 
@@ -241,33 +269,32 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
         contract = ActivityResultContracts.TakePicture(),
     ) { success ->
         val uri = pendingCameraUri
-        if (!success || uri == null) { pendingCameraUri = null; pendingPhotoDate = null; return@rememberLauncherForActivityResult }
+        if (!success || uri == null) {
+            pendingCameraUri = null; pendingPhotoDate = null
+            if (uri != null) scope.launch(com.ironlog.app.data.objectbox.DatabaseIo) { photoStorage.deleteOwnedReference(uri.toString()) }
+            return@rememberLauncherForActivityResult
+        }
         // Capture before launch — pendingPhotoDate is nulled on the main thread immediately
         // after scope.launch returns, so reading it inside Dispatchers.IO would race.
         val capturedDate = pendingPhotoDate
         pendingCameraUri = null
         pendingPhotoDate = null
-        scope.launch(Dispatchers.IO) {
+        scope.launch(com.ironlog.app.data.objectbox.DatabaseIo) {
             val now = System.currentTimeMillis()
             val takenAt = capturedDate
                 ?.atStartOfDay(java.time.ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
                 ?: now
             // Compress/resize camera JPEG to max 1080px and save to app private storage
-            val savedUri = compressAndSavePhoto(context, uri) ?: uri
+            val savedUri = compressAndSavePhoto(context, uri)
+            if (savedUri == null) {
+                photoStorage.deleteOwnedReference(uri.toString())
+                withContext(Dispatchers.Main) { photoError = "Could not process the camera photo. Please try again." }
+                return@launch
+            }
             if (savedUri != uri && !photoStorage.deleteOwnedReference(uri.toString())) {
                 withContext(Dispatchers.Main) { photoError = "Photo saved, but the temporary camera copy could not be removed." }
             }
-            photoBox.put(
-                ProgressPhotoEntity().apply {
-                    uid = newUid()
-                    fileUri = savedUri.toString()
-                    this.takenAt = takenAt
-                    createdAt = now
-                    updatedAt = now
-                    notes = ""
-                },
-            )
-            refresh()
+            persistPhotoRecord(savedUri, takenAt, now)
         }
     }
 
@@ -275,7 +302,7 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
         modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding().padding(16.dp),
         verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(12.dp),
     ) {
-        item { ScreenHeader(title = "PROGRESS PHOTOS", onBack = onBack) }
+        item { ScreenHeader(title = "Progress photos", onBack = onBack) }
         photoError?.let { message -> item { Text(message, color = c.danger) } }
 
         // ── Month calendar ────────────────────────────────────────────────────
@@ -344,24 +371,31 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
             Row(horizontalArrangement = appSpacedBy(8.dp)) {
                 Button(
                     onClick = {
-                        val out = createProgressPhotoUri(context)
-                        pendingCameraUri = out
-                        cameraLauncher.launch(out)
+                        scope.launch {
+                            try {
+                                val out = withContext(com.ironlog.app.data.objectbox.DatabaseIo) { createProgressPhotoUri(context) }
+                                pendingCameraUri = out
+                                cameraLauncher.launch(out)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                            catch (_: Exception) { photoError = "Could not open the camera. Please try again." }
+                        }
                     },
                     modifier = Modifier.weight(1f),
                 ) { Text("Camera") }
                 Button(
                     onClick = { photoPicker.launch(arrayOf("image/*")) },
                     modifier = Modifier.weight(1f),
-                ) { Text("From Device") }
+                ) { Text("From device") }
             }
         }
         item {
             Row(horizontalArrangement = appSpacedBy(8.dp)) {
                 Button(
+                    // CLAUDE-PHONE-004: nothing to share until a photo exists.
+                    enabled = rows.isNotEmpty(),
                     onClick = {
                         val latest = rows.firstOrNull() ?: return@Button
-                        val file = photoStorage.ownedFile(latest.fileUri)?.takeIf { it.isFile }
+                        val file = ownedFiles[latest.uid]
                         if (file == null) {
                             photoError = "This image is unavailable on this device."
                             return@Button
@@ -377,7 +411,7 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
                         )
                     },
                     modifier = Modifier.weight(1f),
-                ) { Text("Share Latest") }
+                ) { Text("Share latest") }
                 Button(
                     enabled = !isExportingZip && rows.isNotEmpty(),
                     onClick = {
@@ -402,13 +436,21 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
                     modifier = Modifier.weight(1f),
                 ) {
                     if (isExportingZip) CircularProgressIndicator(modifier = androidx.compose.ui.Modifier.size(16.dp), strokeWidth = 2.dp)
-                    else Text("Export All")
+                    else Text("Export all")
                 }
                 Button(
-                    enabled = !isDeleting,
+                    enabled = !isDeleting && rows.isNotEmpty(),
                     onClick = { showClearAllConfirm = true },
                     modifier = Modifier.weight(1f),
-                ) { Text("Clear All") }
+                ) { Text("Clear all") }
+            }
+        }
+
+        if (hasRecoveryCopies) {
+            item {
+                TextButton(enabled = !isDeleting, onClick = { showDeleteRecoveryConfirm = true }) {
+                    Text("Delete recovery photo copies", color = c.danger)
+                }
             }
         }
 
@@ -427,7 +469,7 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
                 ) {
                     // Slot A
                     Column(Modifier.weight(1f)) {
-                        Text("A", color = c.accent, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("A", color = c.accent, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             when {
                                 calendarCompareMode && compareDateA != null -> "${compareDateA}  ${activeSelectedA?.let { formatTakenAt(it.takenAt) } ?: ""}".trim()
@@ -441,7 +483,7 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
                     Text("vs", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
                     // Slot B
                     Column(Modifier.weight(1f)) {
-                        Text("B", color = c.accent, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("B", color = c.accent, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             when {
                                 calendarCompareMode && compareDateB != null -> "${compareDateB}  ${activeSelectedB?.let { formatTakenAt(it.takenAt) } ?: ""}".trim()
@@ -468,10 +510,10 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            "COMPARE",
+                            "Compare",
                             color = if (activeSelectedB != null) c.textOnAccent else c.muted,
                             fontSize = IronLogType.micro.fontSize.sp,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
@@ -549,7 +591,7 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
                             contentAlignment = Alignment.Center,
                         ) {
                             AsyncImage(
-                                model = photoStorage.ownedFile(row.fileUri)?.takeIf { it.isFile },
+                                model = ownedFiles[row.uid],
                                 contentDescription = null,
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop,
@@ -569,7 +611,7 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
                                         if (isA) "A" else "B",
                                         color = c.textOnAccent,
                                         fontSize = IronLogType.micro.fontSize.sp,
-                                        fontWeight = FontWeight.ExtraBold,
+                                        fontWeight = FontWeight.SemiBold,
                                     )
                                 }
                             }
@@ -586,9 +628,10 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = IronLogType.body.fontSize.sp,
                             )
-                            if (photoStorage.ownedFile(row.fileUri)?.isFile != true) {
+                            if (ownedFiles[row.uid] == null) {
                                 Text("Image unavailable on this device", color = c.muted, fontSize = IronLogType.micro.fontSize.sp)
                             }
+                            row.bodyweight?.let { Text("Weight near photo date: ${com.ironlog.app.util.formatWeightFromKg(it, photoUnit)}", color = c.subtext) }
                             if (row.notes.isNotBlank() && row.notes != "Imported from gallery" && row.notes != "Captured from camera") {
                                 Text(
                                     row.notes,
@@ -631,10 +674,10 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
     viewerState?.let { state ->
         val viewerPhotos = resolveProgressPhotoViewer(state, rows)
         if (viewerPhotos.isNotEmpty()) ProgressPhotoViewerDialog(
-            photos = viewerPhotos,
+            photos = viewerPhotos, weightUnit = photoUnit,
             onDismiss = ::dismissViewer,
             onSaveNote = { photoId, note ->
-                withContext(Dispatchers.IO) {
+                withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
                     ObjectBox.store.runInTx {
                         val latest = photoBox.get(photoId) ?: error("Photo no longer exists")
                         check(latest.uid == viewerPhotos.first().uid) { "Photo has changed" }
@@ -659,9 +702,14 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
                 TextButton(onClick = {
                     showAddPhotoDialog = null
                     pendingPhotoDate = dayToAdd
-                    val out = createProgressPhotoUri(context)
-                    pendingCameraUri = out
-                    cameraLauncher.launch(out)
+                    scope.launch {
+                        try {
+                            val out = withContext(com.ironlog.app.data.objectbox.DatabaseIo) { createProgressPhotoUri(context) }
+                            pendingCameraUri = out
+                            cameraLauncher.launch(out)
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                        catch (_: Exception) { photoError = "Could not open the camera. Please try again." }
+                    }
                 }) { Text("Camera") }
             },
             dismissButton = {
@@ -681,7 +729,10 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showClearAllConfirm = false },
             title = { Text("Clear all progress photos?") },
-            text = { Text("This deletes all saved progress photos permanently.") },
+            text = {
+                val copiesNotice = if (hasRecoveryCopies) " Use Delete recovery photo copies to remove images from IronLog snapshots." else ""
+                Text("This clears the progress photo gallery. Copies in pre-restore snapshots, exported ZIPs, or your device gallery can remain.$copiesNotice")
+            },
             confirmButton = {
                 TextButton(onClick = {
                     showClearAllConfirm = false
@@ -693,6 +744,34 @@ fun ProgressPhotosScreen(onBack: () -> Unit = {}) {
             },
         )
     }
+
+    if (showDeleteRecoveryConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteRecoveryConfirm = false },
+            title = { Text("Delete recovery photo copies?") },
+            text = { Text("This permanently removes the progress photos saved in IronLog’s pre-restore snapshots. You can still restore workouts and other data from those snapshots.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteRecoveryConfirm = false
+                    isDeleting = true
+                    photoError = null
+                    (context.applicationContext as com.ironlog.app.IronLogApplication).launchAcceptedMutation {
+                        try {
+                            backups.removeRecoveryPhotoCopies()
+                            withContext(Dispatchers.Main) { hasRecoveryCopies = false }
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            withContext(Dispatchers.Main) { photoError = "Could not finish deleting recovery photo copies. Please try again." }
+                        } finally {
+                            withContext(Dispatchers.Main) { isDeleting = false }
+                        }
+                    }
+                }) { Text("Delete copies") }
+            },
+            dismissButton = { TextButton(onClick = { showDeleteRecoveryConfirm = false }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable
@@ -701,6 +780,7 @@ internal fun ProgressPhotoViewerDialog(
     onDismiss: () -> Unit,
     onSaveNote: suspend (Long, String) -> Unit,
     modifier: Modifier = Modifier,
+    weightUnit: String = "kg",
 ) {
     val c = useTheme()
     val context = LocalContext.current
@@ -709,7 +789,10 @@ internal fun ProgressPhotoViewerDialog(
     val photo = photos.firstOrNull() ?: return
     val after = photos.getOrNull(1)
     val storage = remember(context) { ProgressPhotoStorage(context.filesDir, "${context.packageName}.fileprovider") }
-    var compareMix by remember(photo.uid, after?.uid) { mutableStateOf(0.5f) }
+    val resolvedFiles by produceState<Map<String, File?>>(emptyMap(), photos.map { it.fileUri }) {
+        value = withContext(com.ironlog.app.data.objectbox.DatabaseIo) { photos.associate { it.uid to storage.ownedFile(it.fileUri)?.takeIf(File::isFile) } }
+    }
+    var compareMix by remember(photo.uid, after?.uid) { mutableFloatStateOf(0.5f) }
     var savedNote by remember(photo.uid) { mutableStateOf(photo.notes) }
     var notesDraft by remember(photo.uid) { mutableStateOf(photo.notes) }
     var saving by remember { mutableStateOf(false) }
@@ -749,14 +832,14 @@ internal fun ProgressPhotoViewerDialog(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         if (after == null) "PHOTO VIEWER" else "BEFORE / AFTER",
-                        color = c.accent, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight.ExtraBold,
+                        color = c.accent, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight.SemiBold,
                     )
                     TextButton(onClick = { focusManager.clearFocus(); requestDismiss() }, enabled = !saving, modifier = Modifier.focusRequester(closeFocus)) {
-                        Text("CLOSE", color = c.muted)
+                        Text("Close", color = c.muted)
                     }
                 }
                 Box(Modifier.fillMaxWidth().weight(1f).heightIn(min = 160.dp).clip(RoundedCornerShape(16.dp)).background(c.card), contentAlignment = Alignment.Center) {
-                    val beforeFile = storage.ownedFile(photo.fileUri)?.takeIf { it.isFile }
+                    val beforeFile = resolvedFiles[photo.uid]
                     if (beforeFile == null) Text("Image unavailable on this device", color = c.muted)
                     else AsyncImage(
                         model = beforeFile,
@@ -764,7 +847,7 @@ internal fun ProgressPhotoViewerDialog(
                         modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
                     )
                     if (after != null) {
-                        val afterFile = storage.ownedFile(after.fileUri)?.takeIf { it.isFile }
+                        val afterFile = resolvedFiles[after.uid]
                         if (afterFile == null) Text("After image unavailable on this device", color = c.muted, modifier = Modifier.align(Alignment.BottomCenter))
                         else AsyncImage(
                             model = afterFile, contentDescription = "After photo",
@@ -777,6 +860,7 @@ internal fun ProgressPhotoViewerDialog(
                 }
                 if (after == null) {
                     Text(formatTakenAt(photo.takenAt), color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
+                    photo.bodyweight?.let { Text("Weight near photo date: ${com.ironlog.app.util.formatWeightFromKg(it, weightUnit)}", color = c.subtext) }
                     OutlinedTextField(
                         value = notesDraft,
                         onValueChange = { notesDraft = it; saveError = null },
@@ -808,8 +892,8 @@ internal fun ProgressPhotoViewerDialog(
                     ) { Text(if (saving) "SAVING…" else "SAVE NOTE") }
                 } else {
                     Slider(value = compareMix, onValueChange = { compareMix = it })
-                    Text("Before: ${formatTakenAt(photo.takenAt)}", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
-                    Text("After: ${formatTakenAt(after.takenAt)}", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                    Text("Before: ${formatTakenAt(photo.takenAt)}${photo.bodyweight?.let { " · ${com.ironlog.app.util.formatWeightFromKg(it, weightUnit)}" }.orEmpty()}", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                    Text("After: ${formatTakenAt(after.takenAt)}${after.bodyweight?.let { " · ${com.ironlog.app.util.formatWeightFromKg(it, weightUnit)}" }.orEmpty()}", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
                 }
             }
         }
@@ -963,7 +1047,7 @@ private fun PhotoCalendar(
 
 private fun createProgressPhotoUri(context: android.content.Context): Uri {
     val dir = File(context.filesDir, "progress_photos").apply { mkdirs() }
-    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+    val stamp = java.util.UUID.randomUUID().toString()
     val file = File(dir, "progress_$stamp.jpg")
     return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 }
@@ -974,49 +1058,61 @@ private fun formatTakenAt(millis: Long): String {
 }
 
 /** Reads [sourceUri], downscales to [maxDim]px on the longest side, re-saves as JPEG at [quality]% in app storage. Returns the saved file Uri. */
-private suspend fun compressAndSavePhoto(
+internal suspend fun compressAndSavePhoto(
     context: android.content.Context,
     sourceUri: Uri,
     maxDim: Int = 1080,
     quality: Int = 85,
-): Uri? = withContext(Dispatchers.IO) {
-    runCatching {
-        val photoDir = File(context.filesDir, "progress_photos").also { it.mkdirs() }
-        val outFile = File(photoDir, "photo_${System.currentTimeMillis()}.jpg")
-
-        // Decode bounds first to compute sample size
+): Uri? = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
+    var output: File? = null
+    var bitmap: android.graphics.Bitmap? = null
+    var committed = false
+    try {
+        require(maxDim > 0 && quality in 1..100)
         val opts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(sourceUri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) }
-        val rawW = opts.outWidth; val rawH = opts.outHeight
-        if (rawW <= 0 || rawH <= 0) return@runCatching null
-
-        // Sample size: power-of-2 that brings longest dim <= maxDim*2 (decode smaller)
-        val longest = maxOf(rawW, rawH)
+        if (opts.outWidth <= 0 || opts.outHeight <= 0) return@withContext null
         var sample = 1
-        while (longest / (sample * 2) > maxDim) sample *= 2
-        val decodeOpts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
-        val decoded = context.contentResolver.openInputStream(sourceUri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, decodeOpts) }
-            ?: return@runCatching null
-
-        // Scale down to maxDim if still larger
-        val bmp = if (maxOf(decoded.width, decoded.height) > maxDim) {
-            val scale = maxDim.toFloat() / maxOf(decoded.width, decoded.height)
-            val w = (decoded.width * scale).toInt(); val h = (decoded.height * scale).toInt()
-            val scaled = android.graphics.Bitmap.createScaledBitmap(decoded, w, h, true)
-            decoded.recycle()
-            scaled
-        } else decoded
-
-        FileOutputStream(outFile).use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, it) }
-        bmp.recycle()
-        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
-    }.getOrNull()
+        while (maxOf(opts.outWidth, opts.outHeight) / (sample * 2L) > maxDim) sample *= 2
+        val decoded = context.contentResolver.openInputStream(sourceUri)?.use {
+            android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: return@withContext null
+        bitmap = decoded
+        val orientation = runCatching { context.contentResolver.openInputStream(sourceUri)?.use {
+            androidx.exifinterface.media.ExifInterface(it).getAttributeInt(androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION, androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL)
+        } }.getOrNull() ?: androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL
+        val oriented = orientedPhotoBitmap(decoded, orientation)
+        bitmap = oriented
+        if (oriented !== decoded) decoded.recycle()
+        if (maxOf(oriented.width, oriented.height) > maxDim) {
+            val scale = maxDim.toDouble() / maxOf(oriented.width, oriented.height)
+            val scaled = oriented.scale((oriented.width * scale).toInt().coerceAtLeast(1), (oriented.height * scale).toInt().coerceAtLeast(1), true)
+            bitmap = scaled
+            if (scaled !== oriented) oriented.recycle()
+        }
+        val photoDir = File(context.filesDir, "progress_photos").apply { check(isDirectory || mkdirs()) }
+        val outFile = File(photoDir, "photo_${java.util.UUID.randomUUID()}.jpg")
+        output = outFile
+        FileOutputStream(outFile).use { check(requireNotNull(bitmap).compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, it)) }
+        androidx.exifinterface.media.ExifInterface(outFile.absolutePath).apply {
+            setAttribute(androidx.exifinterface.media.ExifInterface.TAG_ORIENTATION, androidx.exifinterface.media.ExifInterface.ORIENTATION_NORMAL.toString())
+            saveAttributes()
+        }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+        committed = true
+        uri
+    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+    catch (_: Exception) { null }
+    finally {
+        bitmap?.takeIf { !it.isRecycled }?.recycle()
+        if (!committed) output?.delete()
+    }
 }
 
 private suspend fun buildProgressPhotosZip(
     context: android.content.Context,
     rows: List<ProgressPhotoEntity>,
-): Uri? = withContext(Dispatchers.IO) {
+): Uri? = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
     runCatching {
         val cacheDir = File(context.cacheDir, "exports").also { it.mkdirs() }
         val zipFile = File(cacheDir, "ironlog_progress_photos.zip")

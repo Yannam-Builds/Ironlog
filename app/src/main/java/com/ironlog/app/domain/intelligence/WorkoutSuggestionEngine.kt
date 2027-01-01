@@ -1,9 +1,9 @@
 package com.ironlog.app.domain.intelligence
 
-/**
- * Maps plan days to muscle-group readiness scores and recommends the best
- * day to train based on recovery state from [RecoveryReadinessEngine].
- */
+/** A short certainty-aware headline and its complete load-based explanation. */
+data class WorkoutRecoveryRecommendation(val headline: String, val explanation: String)
+
+/** Maps plan days to readiness estimates from [RecoveryReadinessEngine]. */
 class WorkoutSuggestionEngine {
 
     // Specific regions come before broad movement families. Matching is token
@@ -74,7 +74,14 @@ class WorkoutSuggestionEngine {
         readiness: Map<String, Double>,
         dayName: String,
         exerciseNames: List<String> = emptyList(),
-    ): String {
+    ): String = recommendation(readiness, dayName, exerciseNames).explanation
+
+    /** A compact headline never promotes incomplete coverage to confident recovery. */
+    fun recommendation(
+        readiness: Map<String, Double>,
+        dayName: String,
+        exerciseNames: List<String> = emptyList(),
+    ): WorkoutRecoveryRecommendation {
         val dayScore = scoreDay(readiness, exerciseNames)
         val mappedCount = exerciseNames.count { usableReadiness(readiness, it) != null }
         val coverage = mappedCount.toDouble() / exerciseNames.size.coerceAtLeast(1)
@@ -85,7 +92,13 @@ class WorkoutSuggestionEngine {
             else -> "$dayName overlaps fatigued regions"
         }
         val confidence = if (coverage < 0.5) " Limited exercise mapping or readiness data lowers confidence." else ""
-        return "$freshness based on estimated training load.$confidence"
+        val headline = when {
+            mappedCount == 0 || coverage < 0.5 -> "Limited recovery evidence"
+            dayScore >= 0.8 -> "Well recovered · estimated"
+            dayScore >= 0.55 -> "Reasonably recovered · estimated"
+            else -> "Overlaps fatigued regions"
+        }
+        return WorkoutRecoveryRecommendation(headline, "$freshness based on estimated training load.$confidence")
     }
 
     private fun usableReadiness(readiness: Map<String, Double>, exerciseName: String): Double? =

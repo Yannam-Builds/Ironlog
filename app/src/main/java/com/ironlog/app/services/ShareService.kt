@@ -1,5 +1,7 @@
 package com.ironlog.app.services
 
+import androidx.core.graphics.toColorInt
+import androidx.core.graphics.createBitmap
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -52,34 +54,34 @@ object ShareService {
             val typography = TypographyRuntime.store(context).selection.value
             val width = 1080
             val height = 1350
-            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val bmp = createBitmap(width, height)
             val canvas = Canvas(bmp)
 
             val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 shader = LinearGradient(
                     0f, 0f, width.toFloat(), height.toFloat(),
-                    Color.parseColor("#0D1017"),
-                    Color.parseColor("#161B25"),
+                    "#0D1017".toColorInt(),
+                    "#161B25".toColorInt(),
                     Shader.TileMode.CLAMP,
                 )
             }
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bg)
 
             val card = RectF(60f, 120f, width - 60f, height - 120f)
-            val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#1F2532") }
+            val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = "#1F2532".toColorInt() }
             val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
                 strokeWidth = 2f
-                color = Color.parseColor("#2A3344")
+                color = "#2A3344".toColorInt()
             }
             canvas.drawRoundRect(card, 46f, 46f, cardPaint)
             canvas.drawRoundRect(card, 46f, 46f, strokePaint)
 
-            val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#FF5A1F") }
+            val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = "#FF5A1F".toColorInt() }
             canvas.drawRoundRect(RectF(card.left + 24f, card.top + 24f, card.left + 34f, card.bottom - 24f), 8f, 8f, accent)
 
             val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#98A2B8")
+                color = "#98A2B8".toColorInt()
                 textSize = 36f
                 applyTypography(context, typography, 700)
                 letterSpacing = 0.08f
@@ -90,7 +92,7 @@ object ShareService {
                 applyTypography(context, typography, 700)
             }
             val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#98A2B8")
+                color = "#98A2B8".toColorInt()
                 textSize = 28f
                 applyTypography(context, typography, 700)
                 letterSpacing = 0.05f
@@ -101,7 +103,7 @@ object ShareService {
                 applyTypography(context, typography, 700)
             }
             val footPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.parseColor("#B7C0D4")
+                color = "#B7C0D4".toColorInt()
                 textSize = 30f
                 applyTypography(context, typography)
             }

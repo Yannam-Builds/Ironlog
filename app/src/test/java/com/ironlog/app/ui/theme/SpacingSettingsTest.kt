@@ -111,7 +111,8 @@ class SpacingSettingsTest {
     @Test fun `native persistence checks disk result and slider saves on release`() {
         val source = File("src/main/java/com/ironlog/app/ui")
         assertTrue(File(source, "theme/TypographyRuntime.kt").readText().contains(".commit()"))
-        assertTrue(File(source, "theme/AppSpacing.kt").readText().contains(".commit()"))
+        assertTrue(File(source, "theme/AppSpacing.kt").readText().contains("!preferences.commitChecked"))
+        assertTrue(File(source, "../util/PreferenceCommit.kt").readText().contains(".commit()"))
         assertTrue(File(source, "screens/settings/SpacingSettingsCard.kt").readText().contains("onValueChangeFinished"))
     }
 

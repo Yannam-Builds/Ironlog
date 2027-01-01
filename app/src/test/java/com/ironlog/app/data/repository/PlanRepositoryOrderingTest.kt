@@ -2,7 +2,7 @@ package com.ironlog.app.data.repository
 
 import com.ironlog.app.data.objectbox.MyObjectBox
 import com.ironlog.app.data.objectbox.PlanEntity
-import kotlinx.coroutines.Dispatchers
+import com.ironlog.app.data.objectbox.useRegistered
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -13,8 +13,8 @@ class PlanRepositoryOrderingTest {
     @get:Rule val temporary = TemporaryFolder()
 
     @Test
-    fun `reordering plans never changes the explicitly active plan`() = runBlocking(Dispatchers.IO) {
-        MyObjectBox.builder().directory(temporary.newFolder("plan-order")).build().use { store ->
+    fun `reordering plans never changes the explicitly active plan`() = runBlocking {
+        MyObjectBox.builder().directory(temporary.newFolder("plan-order")).build().useRegistered { store ->
             val box = store.boxFor(PlanEntity::class.java)
             val first = plan("first", active = false, updatedAt = 3)
             val active = plan("active", active = true, updatedAt = 2)

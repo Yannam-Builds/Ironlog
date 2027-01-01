@@ -39,6 +39,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import com.ironlog.app.ui.theme.Text
 import androidx.compose.runtime.Composable
@@ -69,6 +71,7 @@ import com.ironlog.app.ui.context.useTheme
 import com.ironlog.app.ui.theme.IronLogType
 import com.ironlog.app.ui.theme.IronLogRadius
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -85,6 +88,8 @@ fun ProgramPickerScreen(
     var category by remember { mutableStateOf("All") }
     var selected by remember { mutableStateOf<ProgramRecommendation?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    var importError by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var profile by remember { mutableStateOf(ProgramRecommendationProfile()) }
 
@@ -125,7 +130,7 @@ fun ProgramPickerScreen(
         contentPadding = PaddingValues(bottom = 80.dp),
     ) {
         // ── Header ────────────────────────────────────────────────────────────
-        item { ScreenHeader(title = "PROGRAMS", onBack = onBack) }
+        item { ScreenHeader(title = "Programs", onBack = onBack) }
         item {
             Column(Modifier.appPadding(horizontal = 16.dp, vertical = 4.dp)) {
                 Text(
@@ -200,7 +205,7 @@ fun ProgramPickerScreen(
                 ProgramCard(
                     recommendation = recommendation,
                     isBestFit = recommendation.template.id == ranked.firstOrNull()?.template?.id,
-                    onClick  = { selected = recommendation },
+                    onClick  = { importError = null; selected = recommendation },
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
@@ -223,20 +228,34 @@ fun ProgramPickerScreen(
     selected?.let { recommendation ->
         val tpl = recommendation.template
         ModalBottomSheet(
-            onDismissRequest = { selected = null },
+            onDismissRequest = { if (!importing) selected = null },
+            sheetState = rememberModalBottomSheetState(
+                confirmValueChange = { !importing || it != SheetValue.Hidden },
+            ),
             containerColor   = c.card,
             contentColor     = c.text,
         ) {
             ProgramDetailsContent(
                 recommendation = recommendation,
+                importing = importing,
+                importError = importError,
                 onAdd = {
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            runCatching { planRepo.importFullPlan(tpl.toPlanObject()) }
+                    if (!importing) {
+                        importing = true
+                        importError = null
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { planRepo.importFullPlan(tpl.toPlanObject()) }
+                                status = "Added '${tpl.name}' to your plans."
+                                selected = null
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (error: Exception) {
+                                importError = "Could not add program: ${error.message ?: "unknown error"}"
+                            } finally {
+                                importing = false
+                            }
                         }
-                        result
-                            .onSuccess { status = "Added '${tpl.name}' to your plans."; selected = null }
-                            .onFailure { status = "Failed: ${it.message ?: "unknown error"}" }
                     }
                 },
             )
@@ -249,6 +268,8 @@ internal fun ProgramDetailsContent(
     recommendation: ProgramRecommendation,
     onAdd: () -> Unit,
     modifier: Modifier = Modifier,
+    importing: Boolean = false,
+    importError: String? = null,
 ) {
     val c = useTheme()
     val template = recommendation.template
@@ -269,7 +290,7 @@ internal fun ProgramDetailsContent(
             Text("${template.days.size}x / week", color = c.accent,
                 fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Bold)
         }
-        Text(template.name, color = c.text, fontSize = IronLogType.title.fontSize.sp, fontWeight = FontWeight.Black)
+        Text(template.name, color = c.text, fontSize = IronLogType.title.fontSize.sp, fontWeight = FontWeight.SemiBold)
         Text(template.description, color = c.subtext, fontSize = IronLogType.body.fontSize.sp)
         Text(recommendation.reason, color = c.text,
             fontSize = IronLogType.body.fontSize.sp, fontWeight = FontWeight.SemiBold)
@@ -283,13 +304,15 @@ internal fun ProgramDetailsContent(
             }
         }
         Spacer(Modifier.height(appGapDp(4.dp)))
+        importError?.let { Text(it, color = c.danger) }
         Button(
             onClick = onAdd,
+            enabled = !importing,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
             colors = ButtonDefaults.buttonColors(containerColor = c.accent),
         ) {
-            Text("ADD TO MY PLANS", fontWeight = FontWeight.ExtraBold,
-                letterSpacing = 1.sp, fontSize = IronLogType.body.fontSize.sp)
+            Text(if (importing) "ADDING PROGRAM…" else "ADD TO MY PLANS", fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.sp, fontSize = IronLogType.body.fontSize.sp)
         }
     }
 }
@@ -314,7 +337,7 @@ private fun ProgramCard(
             verticalArrangement = appSpacedBy(8.dp),
         ) {
             if (isBestFit) {
-                Text("BEST FIT", color = c.accent, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight.Black, letterSpacing = 1.sp)
+                Text("Best fit", color = c.accent, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
             }
             // Badge row: frequency + difficulty + duration
             Row(horizontalArrangement = appSpacedBy(6.dp)) {
@@ -334,7 +357,7 @@ private fun ProgramCard(
                 Badge(recommendation.experienceLabel)
                 Badge(recommendation.sessionLengthLabel)
             }
-            Text(template.name,        color = c.text,    fontSize = IronLogType.section.fontSize.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(template.name,        color = c.text,    fontSize = IronLogType.section.fontSize.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(template.description, color = c.subtext, fontSize = IronLogType.body.fontSize.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(recommendation.reason, color = c.text, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }

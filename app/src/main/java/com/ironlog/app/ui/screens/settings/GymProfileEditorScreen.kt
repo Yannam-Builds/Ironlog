@@ -1,5 +1,6 @@
 ﻿package com.ironlog.app.ui.screens.settings
 
+import androidx.core.graphics.toColorInt
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
 import androidx.compose.foundation.BorderStroke
@@ -12,6 +13,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,6 +53,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -75,9 +83,10 @@ val PRESET_PLATE_COLORS = listOf(
 
 private fun plateColorFromHex(hex: String): Color {
     if (hex.isBlank()) return Color(0xFFBDBDBD)
-    return try { Color(android.graphics.Color.parseColor(hex)) } catch (_: Exception) { Color(0xFFBDBDBD) }
+    return try { Color(hex.toColorInt()) } catch (_: Exception) { Color(0xFFBDBDBD) }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GymProfileEditorScreen(
     profileId: String = "",
@@ -95,6 +104,8 @@ fun GymProfileEditorScreen(
 
     var name by remember { mutableStateOf("") }
     var barWeight by remember { mutableStateOf("") }
+    var dumbbellIncrement by remember { mutableStateOf("2.5") }
+    var machineIncrement by remember { mutableStateOf("2.5") }
     var status by remember { mutableStateOf("") }
 
     var plates by remember { mutableStateOf<List<PlateDto>>(DEFAULT_PLATES) }
@@ -115,19 +126,25 @@ fun GymProfileEditorScreen(
         if (hit != null) {
             name = hit.name
             barWeight = convertKgToUnit(hit.barWeightKg, unit, 2).toString()
+            dumbbellIncrement = convertKgToUnit(hit.dumbbellIncrementKg, unit, 3).toString()
+            machineIncrement = convertKgToUnit(hit.machineIncrementKg, unit, 3).toString()
             if (hit.plates.isNotEmpty()) plates = hit.plates
             unavailableEquipment = hit.unavailableEquipment.toSet()
         } else {
             barWeight = if (unit == "lbs") "45" else "20"
+            dumbbellIncrement = if (unit == "lbs") "5" else "2.5"
+            machineIncrement = if (unit == "lbs") "5" else "2.5"
         }
     }
 
     val adjustQty: (Double, Int) -> Unit = { w, delta ->
-        plates = plates.map { if (it.weightKg == w) it.copy(quantity = (it.quantity + delta).coerceAtLeast(1)) else it }
+        val target = plateInventoryIndex(plates, w)
+        plates = plates.mapIndexed { index, plate -> if (index == target) plate.copy(quantity = (plate.quantity + delta).coerceAtLeast(1)) else plate }
     }
 
     val removePlate: (Double) -> Unit = { w ->
-        plates = plates.filter { it.weightKg != w }
+        val target = plateInventoryIndex(plates, w)
+        plates = plates.filterIndexed { index, _ -> index != target }
     }
 
     fun addPlate() {
@@ -137,7 +154,7 @@ fun GymProfileEditorScreen(
             return
         }
         val weightKg = convertUnitToKg(typedWeight, unit)
-        val exists = plates.any { abs(it.weightKg - weightKg) < 0.001 }
+        val exists = plates.any { samePlateWeight(it.weightKg, weightKg) }
         if (exists) {
             status = "That plate weight is already in the list."
             return
@@ -148,8 +165,9 @@ fun GymProfileEditorScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding().padding(16.dp),
-        verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(16.dp),
+        modifier = Modifier.fillMaxSize().background(c.bg).settingsToolInsets(),
+        contentPadding = settingsPagePadding,
+        verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(settingsPageSectionGap),
     ) {
         item { ScreenHeader(title = if (profileId.isBlank()) "NEW GYM PROFILE" else "EDIT GYM PROFILE", onBack = onBack) }
         item {
@@ -157,8 +175,8 @@ fun GymProfileEditorScreen(
                 colors = CardDefaults.cardColors(containerColor = c.card),
                 border = BorderStroke(1.dp, c.cardBorder),
             ) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = appSpacedBy(10.dp)) {
-                    Text("PROFILE NAME", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 3.sp)
+                Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding), verticalArrangement = appSpacedBy(8.dp)) {
+                    Text("Profile name", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 0.sp)
                     OutlinedTextField(
                         value = name,
                         onValueChange = { if (it.length <= 60) name = it },
@@ -175,14 +193,16 @@ fun GymProfileEditorScreen(
                 colors = CardDefaults.cardColors(containerColor = c.card),
                 border = BorderStroke(1.dp, c.cardBorder),
             ) {
-                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = appSpacedBy(10.dp)) {
-                    Text("BAR WEIGHT ($unitLabel)", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 3.sp)
+                Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding), verticalArrangement = appSpacedBy(8.dp)) {
+                    Text("BAR WEIGHT ($unitLabel)", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 0.sp)
                     OutlinedTextField(
                         value = barWeight,
                         onValueChange = { barWeight = it },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(dumbbellIncrement, { dumbbellIncrement = it }, label = { Text("Dumbbell increment ($unitLabel)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                    OutlinedTextField(machineIncrement, { machineIncrement = it }, label = { Text("Machine increment ($unitLabel)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                 }
             }
         }
@@ -192,8 +212,8 @@ fun GymProfileEditorScreen(
                 colors = CardDefaults.cardColors(containerColor = c.card),
                 border = BorderStroke(1.dp, c.cardBorder),
             ) {
-                Column(Modifier.fillMaxWidth().appPadding(16.dp), verticalArrangement = appSpacedBy(10.dp)) {
-                    Text("AVAILABLE PLATES", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 3.sp)
+                Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding), verticalArrangement = appSpacedBy(8.dp)) {
+                    Text("Available plates", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 0.sp)
                     Text("Quantity = pairs available per side", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, modifier = Modifier.padding(bottom = 8.dp))
                     
                     plates.forEach { plate ->
@@ -211,7 +231,9 @@ fun GymProfileEditorScreen(
                                 )
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = appSpacedBy(8.dp)) {
                                     Box(
-                                        Modifier.size(44.dp).clickable { colorPickerTarget = if (colorPickerTarget == plate.weightKg) null else plate.weightKg },
+                                        Modifier.size(48.dp)
+                                            .semantics { contentDescription = "Change color for ${convertKgToUnit(plate.weightKg, unit, 2)} $unitLabel plate" }
+                                            .clickable(role = Role.Button) { colorPickerTarget = if (colorPickerTarget?.let { samePlateWeight(it, plate.weightKg) } == true) null else plate.weightKg },
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Box(
@@ -221,24 +243,31 @@ fun GymProfileEditorScreen(
                                                 .border(1.dp, c.cardBorder, CircleShape)
                                         )
                                     }
-                                    IconButton(onClick = { adjustQty(plate.weightKg, -1) }) { Icon(Icons.Filled.Remove, null, tint = c.muted) }
+                                    IconButton(onClick = { adjustQty(plate.weightKg, -1) }) { Icon(Icons.Filled.Remove, "Decrease ${convertKgToUnit(plate.weightKg, unit, 2)} $unitLabel plate quantity", tint = c.muted) }
                                     Text("${plate.quantity}", color = c.text, fontSize = IronLogType.section.fontSize.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp))
-                                    IconButton(onClick = { adjustQty(plate.weightKg, 1) }) { Icon(Icons.Filled.Add, null, tint = c.muted) }
-                                    IconButton(onClick = { removePlate(plate.weightKg) }) { Icon(Icons.Filled.Close, null, tint = c.danger) }
+                                    IconButton(onClick = { adjustQty(plate.weightKg, 1) }) { Icon(Icons.Filled.Add, "Increase ${convertKgToUnit(plate.weightKg, unit, 2)} $unitLabel plate quantity", tint = c.muted) }
+                                    IconButton(onClick = { removePlate(plate.weightKg) }) { Icon(Icons.Filled.Close, "Remove ${convertKgToUnit(plate.weightKg, unit, 2)} $unitLabel plate", tint = c.danger) }
                                 }
                             }
-                            if (colorPickerTarget == plate.weightKg) {
-                                Row(
-                                    Modifier.fillMaxWidth().appPadding(bottom = 8.dp),
+                            if (colorPickerTarget?.let { samePlateWeight(it, plate.weightKg) } == true) {
+                                FlowRow(
+                                    Modifier.fillMaxWidth().appPadding(bottom = 8.dp).selectableGroup(),
                                     horizontalArrangement = appSpacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = appSpacedBy(8.dp),
                                 ) {
                                     PRESET_PLATE_COLORS.forEach { (hexColor, colorName) ->
                                         Box(
-                                            Modifier.size(44.dp).clickable {
-                                                plates = plates.map { if (it.weightKg == plate.weightKg) it.copy(color = hexColor) else it }
-                                                colorPickerTarget = null
-                                            },
+                                            Modifier.size(48.dp)
+                                                .semantics { contentDescription = "$colorName plate color" }
+                                                .selectable(
+                                                    selected = plate.color == hexColor,
+                                                    role = Role.RadioButton,
+                                                    onClick = {
+                                                        val target = plateInventoryIndex(plates, plate.weightKg)
+                                                        plates = plates.mapIndexed { index, value -> if (index == target) value.copy(color = hexColor) else value }
+                                                        colorPickerTarget = null
+                                                    },
+                                                ),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Box(
@@ -280,8 +309,8 @@ fun GymProfileEditorScreen(
                 colors = CardDefaults.cardColors(containerColor = c.card),
                 border = BorderStroke(1.dp, c.cardBorder),
             ) {
-                Column(Modifier.fillMaxWidth().appPadding(16.dp), verticalArrangement = appSpacedBy(10.dp)) {
-                    Text("UNAVAILABLE EQUIPMENT", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = IronLogType.eyebrow.letterSpacing.sp)
+                Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding), verticalArrangement = appSpacedBy(8.dp)) {
+                    Text("Unavailable equipment", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = IronLogType.eyebrow.letterSpacing.sp)
                     Text("Check equipment types not available at this gym. These will be filtered from your exercise library when this profile is active.", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
                     val equipmentOptions = listOf("Barbell", "Dumbbell", "Cable", "Machine", "Kettlebell", "Band")
                     equipmentOptions.forEach { equip ->
@@ -314,10 +343,16 @@ fun GymProfileEditorScreen(
                             return@launch
                         }
                         val bwKg = convertUnitToKg(bwParsed, unit)
+                        val db = dumbbellIncrement.toDoubleOrNull()?.let { convertUnitToKg(it, unit, 6) }
+                        val machine = machineIncrement.toDoubleOrNull()?.let { convertUnitToKg(it, unit, 6) }
+                        if (db == null || machine == null || !db.isFinite() || !machine.isFinite() || db !in 0.001..100.0 || machine !in 0.001..100.0) {
+                            status = "Enter positive dumbbell and machine increments."
+                            return@launch
+                        }
                         val raw = runCatching { repo.getString("gym_profiles_json").orEmpty() }.getOrDefault("")
                         val all = runCatching { if (raw.isBlank()) emptyList() else json.decodeFromString<List<GymProfileDto>>(raw) }.getOrDefault(emptyList()).toMutableList()
                         val id = if (profileId.isBlank()) UUID.randomUUID().toString() else profileId
-                        val updated = GymProfileDto(id = id, name = name.trim(), barWeightKg = bwKg, plates = plates, unavailableEquipment = unavailableEquipment.toList())
+                        val updated = GymProfileDto(id = id, name = name.trim(), barWeightKg = bwKg, plates = plates, unavailableEquipment = unavailableEquipment.toList(), dumbbellIncrementKg = db, machineIncrementKg = machine)
                         val idx = all.indexOfFirst { it.id == id }
                         if (idx >= 0) all[idx] = updated else all.add(updated)
                         repo.setString("gym_profiles_json", json.encodeToString(ListSerializer(GymProfileDto.serializer()), all), "json")
@@ -329,12 +364,18 @@ fun GymProfileEditorScreen(
                 modifier = Modifier.fillMaxWidth().appPadding(vertical = 8.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = c.accent)
             ) {
-                Text("SAVE PROFILE", color = c.bg, fontWeight = FontWeight.Black, letterSpacing = 3.sp, modifier = Modifier.padding(vertical = 8.dp))
+                Text("Save profile", color = c.bg, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp, modifier = Modifier.padding(vertical = 8.dp))
             }
             if (status.isNotBlank()) Text(status, color = c.danger, fontSize = IronLogType.meta.fontSize.sp)
         }
         
-        item { Spacer(Modifier.navigationBarsPadding()) }
     }
 }
 
+
+internal fun samePlateWeight(first: Double, second: Double): Boolean = abs(first - second) < 0.001
+
+/** Resolve the exact persisted row first; tolerant fallback never edits multiple inventory rows. */
+internal fun plateInventoryIndex(plates: List<PlateDto>, weightKg: Double): Int =
+    plates.indexOfFirst { it.weightKg == weightKg }.takeIf { it >= 0 }
+        ?: plates.indexOfFirst { samePlateWeight(it.weightKg, weightKg) }

@@ -9,21 +9,22 @@ internal data class WorkoutExerciseBinding(
 internal fun buildWorkoutExerciseIndexMap(
     exerciseIdsInUiOrder: List<String>,
     workoutExerciseRows: List<WorkoutExerciseBinding>,
+    displayOrder: List<Int> = emptyList(),
 ): Map<Int, String> {
     if (exerciseIdsInUiOrder.isEmpty() || workoutExerciseRows.isEmpty()) return emptyMap()
 
     val orderedRows = workoutExerciseRows.sortedBy { it.orderIndex }
-    val rowsByExercise = orderedRows
-        .groupBy { it.exerciseId }
-        .mapValues { (_, rows) -> ArrayDeque(rows) }
-        .toMutableMap()
-
+    // Bind duplicates in saved display order. Reserve exact matches before legacy fallbacks.
+    val order = displayOrder.takeIf { it.sorted() == exerciseIdsInUiOrder.indices.toList() }
+        ?: exerciseIdsInUiOrder.indices.toList()
+    val available = orderedRows.distinctBy { it.workoutExerciseId }.toMutableList()
     val result = mutableMapOf<Int, String>()
-    exerciseIdsInUiOrder.forEachIndexed { index, exerciseId ->
-        val exact = rowsByExercise[exerciseId]?.removeFirstOrNull()
-        val fallback = orderedRows.getOrNull(index)
-        val binding = exact ?: fallback
-        if (binding != null) result[index] = binding.workoutExerciseId
+    for (index in order) {
+        val match = available.indexOfFirst { it.exerciseId == exerciseIdsInUiOrder[index] }
+        if (match >= 0) result[index] = available.removeAt(match).workoutExerciseId
+    }
+    order.filterNot(result::containsKey).zip(available).forEach { (index, row) ->
+        result[index] = row.workoutExerciseId
     }
     return result
 }

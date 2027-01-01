@@ -139,6 +139,11 @@ class PlansViewModel(
     }
 
     fun addExerciseToDay(dayId: String, exerciseId: String, meta: PlanExerciseInput = PlanExerciseInput()) = viewModelScope.launch {
+        addExerciseToDayNow(dayId, exerciseId, meta)
+    }
+
+    /** Awaited editor/QR flows must not close or report success before the write completes. */
+    suspend fun addExerciseToDayNow(dayId: String, exerciseId: String, meta: PlanExerciseInput = PlanExerciseInput()) {
         plansRepo.addExerciseToPlanDay(dayId, PlanExerciseInput(
             exerciseId = exerciseId,
             sets = meta.sets ?: 3,
@@ -148,7 +153,7 @@ class PlansViewModel(
             isWarmup = meta.isWarmup ?: false,
             notes = meta.notes ?: "",
         ))
-        refresh()
+        refreshNow()
     }
 
     fun updateExercise(planExerciseId: String, updates: PlanExerciseInput): Job =

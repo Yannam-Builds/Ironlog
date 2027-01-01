@@ -1,7 +1,13 @@
 package com.ironlog.app.ui.screens
 
+import com.ironlog.app.data.seed.forStarterSchedule
+import com.ironlog.app.ui.context.useTheme
 import com.ironlog.app.ui.theme.appPadding
 
+import androidx.activity.compose.BackHandler
+import com.ironlog.app.data.model.FullPlanObject
+import com.ironlog.app.data.seed.PROGRAM_TEMPLATES
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +22,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import com.ironlog.app.ui.theme.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.Icons
@@ -25,13 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.ironlog.app.data.repository.PlanRepository
 import com.ironlog.app.data.seed.toPlanObject
 import com.ironlog.app.domain.gamification.BaselineCalibrationEngine
-import com.ironlog.app.ui.screens.onboarding.OnboardingConfig
 import com.ironlog.app.ui.screens.onboarding.OnboardingDraft
 import com.ironlog.app.ui.screens.onboarding.buildOnboardingTrainingProfilePreview
 import com.ironlog.app.ui.screens.onboarding.onboardingCalibrationFromDraft
@@ -39,19 +43,23 @@ import com.ironlog.app.ui.screens.onboarding.OnboardingViewModel
 import com.ironlog.app.ui.screens.onboarding.unclaimedBaselineDraft
 import com.ironlog.app.ui.screens.onboarding.steps.*
 import kotlinx.coroutines.launch
+import com.ironlog.app.ui.screens.onboarding.OnboardingFlowHeader
+import com.ironlog.app.ui.screens.onboarding.quickStartSummary
+import com.ironlog.app.ui.screens.onboarding.rememberOnboardingMotion
 
 /**
  * Root onboarding composable — 10-screen IronLog setup flow.
- * HorizontalPager with swipe navigation and page indicator.
- * [onComplete] receives the completed [OnboardingDraft] for atomic save.
+ * Explicit navigation and a final retry-safe completion step.
+ * [onComplete] receives the captured draft and optional starter plan for atomic save.
  */
 @Composable
 fun OnboardingScreen(
-    onComplete: suspend (OnboardingDraft) -> Unit,
+    onComplete: suspend (OnboardingDraft, FullPlanObject?) -> Unit,
     vm: OnboardingViewModel = viewModel(),
-    planRepo: PlanRepository = PlanRepository(),
 ) {
+    val c = useTheme()
     val draft by vm.draft.collectAsStateWithLifecycle()
+    val isCompleting by vm.isCompleting.collectAsStateWithLifecycle()
     val baselineResult = remember(draft) {
         BaselineCalibrationEngine().calculate(onboardingCalibrationFromDraft(draft))
     }
@@ -68,77 +76,71 @@ fun OnboardingScreen(
     val scope = rememberCoroutineScope()
     var completionError by remember { mutableStateOf<String?>(null) }
 
-    fun advance() = scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
-    fun goBack() = scope.launch {
-        if (pagerState.currentPage > 0) pagerState.animateScrollToPage(pagerState.currentPage - 1)
+    fun finish(snapshot: OnboardingDraft) = scope.launch {
+        try {
+            vm.completeSetup {
+                val starter = snapshot.starterTemplateId?.let { id -> PROGRAM_TEMPLATES.firstOrNull { it.id == id } }
+                onComplete(snapshot, starter?.forStarterSchedule(snapshot.weeklyGoalDays)?.toPlanObject())
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            completionError = e.message ?: "Could not finish setup. Please try again."
+        }
+    }
+    // One page move at a time: a double tap or a Back during the slide cannot skip a page.
+    var navigating by remember { mutableStateOf(false) }
+    val motion = rememberOnboardingMotion()
+    fun goTo(page: Int) {
+        if (navigating || vm.isCompleting.value || pagerState.isScrollInProgress) return
+        if (page !in 0 until pagerState.pageCount || page == pagerState.currentPage) return
+        navigating = true
+        scope.launch {
+            try {
+                if (motion) pagerState.animateScrollToPage(page) else pagerState.scrollToPage(page)
+            } finally {
+                navigating = false
+            }
+        }
+    }
+    fun advance() = goTo(pagerState.currentPage + 1)
+    fun goBack() = goTo(pagerState.currentPage - 1)
+    BackHandler(enabled = isCompleting || navigating || pagerState.isScrollInProgress || pagerState.currentPage > 0) {
+        goBack()
     }
 
     val stageLabels = remember {
-        listOf("Welcome", "Profile", "Baseline", "Training level", "Schedule", "Goal", "Coaching", "Permissions", "Calibration", "Starter plan")
+        listOf("Welcome", "Profile", "Baseline", "Progression", "Schedule", "Goal", "Coaching", "Permissions", "Starter plan", "Ready to train")
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(OnboardingConfig.bgDark)
+            .background(c.bg)
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
         if (pagerState.currentPage > 0) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .appPadding(horizontal = 14.dp, vertical = 4.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    IconButton(onClick = ::goBack) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Previous onboarding step",
-                            tint = OnboardingConfig.textPrimary,
-                        )
-                    }
-                    Text(
-                        stageLabels[pagerState.currentPage],
-                        color = OnboardingConfig.textMuted,
-                        fontSize = 12.sp,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        "${pagerState.currentPage} / ${pagerState.pageCount - 1}",
-                        color = OnboardingConfig.textFaint,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                    )
-                }
-                LinearProgressIndicator(
-                    progress = { pagerState.currentPage.toFloat() / (pagerState.pageCount - 1).toFloat() },
-                    modifier = Modifier.fillMaxWidth().height(3.dp),
-                    color = OnboardingConfig.accentBlue,
-                    trackColor = OnboardingConfig.cardBorder,
-                )
-            }
+            OnboardingFlowHeader(
+                title = stageLabels[pagerState.currentPage],
+                step = pagerState.currentPage,
+                totalSteps = pagerState.pageCount - 1,
+                backEnabled = !isCompleting,
+                motion = motion,
+                onBack = ::goBack,
+            )
         }
         HorizontalPager(
             state             = pagerState,
-            userScrollEnabled = true,
+            userScrollEnabled = false,
             modifier          = Modifier.weight(1f),
         ) { page ->
                 when (page) {
                     0 -> Step1Awakening(
+                        isCompleting = isCompleting,
+                        quickStartSummary = quickStartSummary(draft),
                         onAdvance = { advance() },
-                        onSkip = {
-                            scope.launch {
-                                runCatching { onComplete(unclaimedBaselineDraft(draft)) }
-                                    .onFailure { completionError = it.message ?: "Could not finish setup. Please try again." }
-                            }
-                        },
+                        onSkip = { finish(unclaimedBaselineDraft(draft).copy(starterTemplateId = null)) },
                     )
                     1 -> Step2Registration(
                         userName         = draft.userName,
@@ -147,6 +149,8 @@ fun OnboardingScreen(
                     )
                     2 -> Step3Baseline(
                         yearOfBirth = draft.yearOfBirth,
+                        weightUnit = draft.weightUnit,
+                        onWeightUnitChange = vm::updateWeightUnit,
                         bodyweightKg = draft.bodyweightKg,
                         trainingAgeMonths = draft.trainingAgeMonths,
                         historicalTrainingDaysPerWeek = draft.historicalTrainingDaysPerWeek,
@@ -179,8 +183,6 @@ fun OnboardingScreen(
                     4 -> Step4Quota(
                         selectedDayIndices = draft.selectedDayIndices,
                         onDayToggle        = vm::toggleDayIndex,
-                        weightUnit         = draft.weightUnit,
-                        onWeightUnitChange = vm::updateWeightUnit,
                         onNext             = { advance() },
                     )
                     5 -> Step5GoalMode(
@@ -192,11 +194,14 @@ fun OnboardingScreen(
                         cloudApiKey      = draft.cloudAiApiKey,
                         cloudModelName   = draft.cloudAiModelName,
                         cloudProvider    = draft.cloudAiProviderPreset,
+                        cloudBaseUrl     = draft.cloudAiBaseUrl,
+                        onBaseUrlChange  = vm::updateCloudBaseUrl,
                         onApiKeyChange   = vm::updateCloudApiKey,
                         onModelChange    = vm::updateCloudModelName,
                         onProviderChange = { provider, model -> vm.updateCloudProvider(provider, model) },
-                        onNext           = { advance() },
-                        onSkip           = { advance() },
+                        onNext           = { vm.useCloudCoaching(); advance() },
+                        onSkip           = { vm.useLocalCoaching(); advance() },
+                        cloudActive      = draft.intelligenceMode == com.ironlog.app.domain.intelligence.INTELLIGENCE_MODE_CLOUD_AI,
                     )
                     7 -> Step7Permissions(
                         healthConnectGranted   = draft.healthConnectGranted,
@@ -205,7 +210,13 @@ fun OnboardingScreen(
                         onNotificationsGranted = vm::setNotificationsGranted,
                         onNext                 = { advance() },
                     )
-                    8 -> Step8Complete(
+                    8 -> Step9ProgramSetup(
+                        draft = draft,
+                        onSkip = { vm.selectStarterTemplate(null); advance() },
+                        onApplyTemplate = { template -> vm.selectStarterTemplate(template.id); advance() },
+                        onSelectionChange = vm::selectStarterTemplate,
+                    )
+                    9 -> Step8Complete(
                         userName = draft.userName,
                         weeklyGoalDays = draft.weeklyGoalDays,
                         weightUnit = draft.weightUnit,
@@ -215,27 +226,13 @@ fun OnboardingScreen(
                         healthConnectGranted = draft.healthConnectGranted,
                         notificationsGranted = draft.notificationsGranted,
                         profilePreview = profilePreview,
-                        onStartTraining = { advance() },
+                        isCompleting = isCompleting,
+                        starterPlanName = draft.starterTemplateId?.let { id -> PROGRAM_TEMPLATES.firstOrNull { it.id == id }?.name },
+                        onStartTraining = { finish(draft) },
+                        selectedDayIndices = draft.selectedDayIndices,
+                        onEdit = { page -> goTo(page) },
                     )
-                    9 -> Step9ProgramSetup(
-                        draft = draft,
-                        onSkip = {
-                            scope.launch {
-                                runCatching { onComplete(draft) }
-                                    .onFailure { completionError = it.message ?: "Could not finish setup. Please try again." }
-                            }
-                        },
-                        onApplyTemplate = { template ->
-                            scope.launch {
-                                runCatching {
-                                    planRepo.importFullPlan(template.toPlanObject())
-                                    onComplete(draft)
-                                }.onFailure {
-                                    completionError = it.message ?: "Could not save the starter plan. Please try again."
-                                }
-                            }
-                        },
-                    )
+
                 }
             }
     }

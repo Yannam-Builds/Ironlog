@@ -1,6 +1,7 @@
 package com.ironlog.app.util
 
 import com.ironlog.app.data.model.LegacyExerciseShape
+import kotlinx.serialization.json.Json
 import java.util.Locale
 
 private fun norm(value: String?): String = value.orEmpty()
@@ -47,56 +48,31 @@ fun buildFilterChipOptions(exercises: List<LegacyExerciseShape>, includeCategory
     return set.sorted()
 }
 
-fun queryExerciseSearch(exercises: List<LegacyExerciseShape>, query: String): List<LegacyExerciseShape> {
-    val q = norm(query)
-    if (q.isBlank()) return exercises
-
-    // Split into individual words; only keep words ≥2 chars to avoid noise
-    val queryWords = q.split(" ").filter { it.length >= 2 }
-
-    return exercises
-        .map { ex ->
-            val name = norm(ex.name)
-            val aliases = ex.aliases.joinToString(" ").let(::norm)
-            val haystack = listOf(
-                ex.name,
-                ex.primaryMuscle.orEmpty(),
-                ex.primaryMuscles.joinToString(" "),
-                ex.secondaryMuscles.joinToString(" "),
-                ex.equipment,
-                ex.category,
-                ex.movementPattern.orEmpty(),
-                ex.difficulty.orEmpty(),
-            ).joinToString(" ").let(::norm)
-
-            val score = when {
-                // Exact full-name match
-                name == q -> 0
-                // Name starts with the full query
-                name.startsWith(q) -> 1
-                // Name contains the full query as a substring
-                name.contains(q) -> 2
-                // Alias contains full query
-                aliases.contains(q) -> 2
-                // All query words found in the name (handles "bench press" → "Incline Bench Press")
-                queryWords.isNotEmpty() && queryWords.all { w -> name.contains(w) } -> 3
-                // Any single word in the query starts a word in the name
-                // e.g. "squa" → "squat", "benchp" → no, but "curl" → "Bicep Curl"
-                queryWords.isNotEmpty() && queryWords.any { w ->
-                    name.split(" ").any { namePart -> namePart.startsWith(w) && w.length >= 3 }
-                } -> 4
-                // All query words found anywhere in the full metadata haystack
-                queryWords.isNotEmpty() && queryWords.all { w -> haystack.contains(w) } -> 5
-                // Any query word ≥3 chars found in haystack (broadest catch-all)
-                queryWords.any { w -> w.length >= 3 && haystack.contains(w) } -> 6
-                else -> 1000
-            }
-            score to ex
-        }
-        .filter { it.first < 1000 }
-        .sortedWith(compareBy<Pair<Int, LegacyExerciseShape>> { it.first }.thenBy { it.second.name })
-        .map { it.second }
-}
+/**
+ * Ranked exercise search (docs/search/RANKING_SPEC.md). A blank query returns [exercises] unchanged so
+ * browsing order is preserved; otherwise results are unique by ID in IronLog's ranking order.
+ */
+fun queryExerciseSearch(exercises: List<LegacyExerciseShape>, query: String): List<LegacyExerciseShape> =
+    com.ironlog.app.domain.search.ExerciseSearch.search(exercises, query).map { it.exercise }
 
 fun normalizeExerciseNameKey(name: String): String =
     name.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "_").trimEnd('_')
+
+internal fun decodeExerciseAliases(value: String?): List<String> =
+    value?.let { runCatching { Json.decodeFromString<List<String>>(it) }.getOrDefault(emptyList()) }
+        .orEmpty()
+
+/** The alternate name that explains why [exercise] appeared for [query], for "Also known as" rows. */
+internal fun exerciseAliasMatchingQuery(exercise: LegacyExerciseShape, query: String): String? {
+    if (query.isBlank() || query.trim() == exercise.name) return null
+    return com.ironlog.app.domain.search.ExerciseSearch.matchedAlias(exercise, query)
+}
+
+/** True only when [query] is exactly one of [exercise]'s alternate names; used to avoid duplicate creation. */
+internal fun exerciseAliasExactlyMatchingQuery(exercise: LegacyExerciseShape, query: String): String? {
+    val spelling = query.trim()
+    if (spelling.isBlank() || spelling == exercise.name) return null
+    val key = norm(spelling)
+    return exercise.aliases.firstOrNull { it == spelling }
+        ?: exercise.aliases.firstOrNull { norm(it) == key && norm(exercise.name) != key }
+}

@@ -1,16 +1,20 @@
-﻿package com.ironlog.app.navigation
+package com.ironlog.app.navigation
 
 import android.net.Uri
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,11 +31,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,13 +60,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -79,6 +90,7 @@ import com.ironlog.app.data.objectbox.AthleteCalibrationEntity_
 import com.ironlog.app.data.repository.BodyMeasurementRepository
 import com.ironlog.app.data.repository.persistOnboardingBaselineAtomically
 import com.ironlog.app.data.repository.SettingsRepository
+import com.ironlog.app.ui.components.rememberWorkoutMotionAllowed
 import com.ironlog.app.ui.context.useTheme
 import com.ironlog.app.ui.screens.workout.ActiveWorkoutScreen
 import com.ironlog.app.ui.screens.plans.AIPlanScreen
@@ -143,33 +155,31 @@ internal val TabScreens = listOf(
     TabSpec("Settings", Icons.Outlined.Settings,                    "SETTINGS"),
 )
 
-private val StackScreens = listOf(
-    StackSpec("ActiveWorkout",                     "ACTIVE WORKOUT", transparentModal = true, gesturesEnabled = false),
-    StackSpec("PlanEditor",                        "EDIT PLAN"),
-    StackSpec("ExerciseLibrary",                   "EXERCISE LIBRARY"),
-    StackSpec("BodyWeight",                        "BODY WEIGHT"),
-    StackSpec("CreateExercise",                    "CREATE EXERCISE"),
-    StackSpec("ProgressPhotos",                    "PROGRESS PHOTOS"),
-    StackSpec("ProgramPicker",                     "PROGRAMS"),
-    StackSpec("ExerciseProgress/{exerciseName}",   "PROGRESS"),
-    StackSpec("WorkoutCalendar",                   "CALENDAR"),
-    StackSpec("VolumeAnalytics",                   "VOLUME ANALYTICS"),
-    StackSpec("RecoveryMap",                       "MUSCLE RECOVERY"),
-    StackSpec("ProgramInsights",                   "PROGRAM INSIGHTS"),
-    StackSpec("BodyMeasurements",                  "BODY TRACKER"),
-    StackSpec("GymProfiles",                       "GYM PROFILES"),
-    StackSpec("GymProfileEditor",                  "EDIT PROFILE"),
-    StackSpec("BackupCenter",                      "BACKUP CENTER"),
-    StackSpec("Privacy",                           "PRIVACY"),
-    StackSpec("RestoreData",                       "RESTORE DATA"),
-    StackSpec("ImportCenter",                      "IMPORT CENTER"),
-    StackSpec("AIPlan",                            "AI PLAN CREATOR"),
-    StackSpec("TrainingIntelligence",              "ATHLETE PROFILE"),
-    StackSpec("DataPortability",                   "BACKUP & EXPORT"),
-)
-
 data class TabSpec(val name: String, val icon: ImageVector, val title: String?)
-data class StackSpec(val route: String, val title: String, val transparentModal: Boolean = false, val gesturesEnabled: Boolean = true)
+
+/** The NavHost owns completion work so returning from a restore cannot cancel derived refreshes. */
+@Composable
+private fun rememberBackupRestoreComplete(
+    navController: NavHostController,
+    scope: kotlinx.coroutines.CoroutineScope,
+): () -> Unit {
+    val app = LocalContext.current.applicationContext as Application
+    val tabsEntry = remember(navController) { runCatching { navController.getBackStackEntry("Tabs") }.getOrNull() }
+    val appVm: AppDataViewModel = tabsEntry?.let { viewModel(it) } ?: viewModel()
+    val statsVm: StatsViewModel = tabsEntry?.let { viewModel(it) } ?: viewModel()
+    val gamificationVm: GamificationViewModel = tabsEntry?.let {
+        viewModel(viewModelStoreOwner = it, factory = GamificationViewModelFactory(app, ObjectBox.store))
+    } ?: viewModel(factory = GamificationViewModelFactory(app, ObjectBox.store))
+    return {
+        scope.launch {
+            reconcileNotificationsAfterRestore(app)
+            appVm.refresh().join()
+            statsVm.refresh().join()
+            gamificationVm.refreshFromHistory(statsVm.state.value.history, appVm.state.value.settings.weeklyGoalDays)
+            WidgetUpdateWorker.enqueueOneTime(app)
+        }
+    }
+}
 
 /**
  * Compose Navigation translation of AppNavigator.js.
@@ -221,8 +231,8 @@ fun AppNavigator(
         composable("Onboarding") {
             val context = LocalContext.current
             OnboardingScreen(
-                onComplete = { draft ->
-                    settingsRepoSaveOnboardingDataFull(context, draft)
+                onComplete = { draft, starterPlan ->
+                    settingsRepoSaveOnboardingDataFull(context, draft, starterPlan)
                     navController.navigate("Tabs") {
                         popUpTo("Onboarding") { inclusive = true }
                     }
@@ -241,6 +251,28 @@ fun AppNavigator(
             )
         }
         // Active workout with optional dayId arg
+        composable("CardioRecording/{sport}/{uid}?discard={discard}", arguments = listOf(
+            androidx.navigation.navArgument("discard") { type = androidx.navigation.NavType.BoolType; defaultValue = false },
+        )) { entry ->
+            val sport = runCatching { com.ironlog.app.domain.cardio.CardioSport.valueOf(entry.arguments?.getString("sport").orEmpty()) }.getOrNull()
+            val uid = entry.arguments?.getString("uid").orEmpty()
+            if (sport != null && uid.isNotBlank()) com.ironlog.app.ui.screens.cardio.CardioRecordingScreen(
+                sport, uid, onBack = { navController.popBackStack() },
+                onSaved = { savedUid -> navController.navigate("CardioDetail/${Uri.encode(savedUid)}") {
+                    popUpTo(entry.destination.id) { inclusive = true }
+                } }, initiallyConfirmDiscard = entry.arguments?.getBoolean("discard") == true,
+                onResumeStrength = { navController.navigate("ActiveWorkout?startEmpty=false") })
+        }
+        composable("CardioReplay/{uid}/{privacy}") { entry ->
+            val privacy = runCatching { com.ironlog.app.data.export.RoutePrivacyChoice.valueOf(entry.arguments?.getString("privacy").orEmpty()) }.getOrNull()
+            if (privacy == com.ironlog.app.data.export.RoutePrivacyChoice.FULL_ROUTE || privacy == com.ironlog.app.data.export.RoutePrivacyChoice.ENDPOINT_HIDDEN) {
+                com.ironlog.app.ui.screens.cardio.replay.CardioReplayScreen(entry.arguments?.getString("uid").orEmpty(), privacy, onBack = { navController.popBackStack() })
+            }
+        }
+        composable("CardioDetail/{uid}") { entry ->
+            com.ironlog.app.ui.screens.cardio.CardioActivityDetailScreen(entry.arguments?.getString("uid").orEmpty(), onBack = { navController.popBackStack() },
+                onReplay = { privacy -> navController.navigate("CardioReplay/${Uri.encode(entry.arguments?.getString("uid").orEmpty())}/${privacy.name}") })
+        }
         composable("ActiveWorkout/{dayId}") { backStack ->
             val app = LocalContext.current.applicationContext as Application
             val finishScope = rememberCoroutineScope()
@@ -378,11 +410,13 @@ val statsState by statsVm.state.collectAsStateWithLifecycle()
                 onBack                 = { navController.popBackStack() },
                 onLogBodyWeight        = {
                     bodyVm.addAndAwait(it)
+                    WidgetUpdateWorker.enqueueOneTime(bodyMutationContext)
                     com.ironlog.app.services.WorkoutNotificationBridge
                         .cancelReminderAfterDataMutation(bodyMutationContext)
                 },
                 onDeleteBodyWeightEntry = {
                     bodyVm.removeAndAwait(it)
+                    WidgetUpdateWorker.enqueueOneTime(bodyMutationContext)
                     com.ironlog.app.services.WorkoutNotificationBridge
                         .cancelReminderAfterDataMutation(bodyMutationContext)
                 },
@@ -400,6 +434,7 @@ val statsState by statsVm.state.collectAsStateWithLifecycle()
                 weightUnit      = statsState.weightUnit,
                 onBack          = { navController.popBackStack() },
                 onLogHistorical = { dateKey -> navController.navigate("HistoricalWorkout/$dateKey") },
+                onOpenCardioActivity = { uid -> navController.navigate("CardioDetail/${Uri.encode(uid)}") },
             )
         }
         composable("HistoricalWorkout/{date}") { entry ->
@@ -421,12 +456,14 @@ val statsState by statsVm.state.collectAsStateWithLifecycle()
                 onBack          = { navController.popBackStack() },
                 onLogBodyWeight = {
                     bodyVm.addAndAwait(it)
+                    WidgetUpdateWorker.enqueueOneTime(bodyMutationContext)
                     com.ironlog.app.services.WorkoutNotificationBridge
                         .cancelReminderAfterDataMutation(bodyMutationContext)
                 },
                 onAddMeasurement = { input ->
                     bodyVm.addAndAwait(input)
                     if (input.bodyweight != null) {
+                        WidgetUpdateWorker.enqueueOneTime(bodyMutationContext)
                         com.ironlog.app.services.WorkoutNotificationBridge
                             .cancelReminderAfterDataMutation(bodyMutationContext)
                     }
@@ -495,18 +532,23 @@ val statsState by statsVm.state.collectAsStateWithLifecycle()
             )
         }
         composable("BackupCenter") {
+            val restoreComplete = rememberBackupRestoreComplete(navController, navigationScope)
             BackupCenterScreen(
                 onBack               = { navController.popBackStack() },
-                onOpenDataPortability = { navController.navigate("DataPortability") },
+                onOpenDataPortability = { navController.navigateDataHub("DataPortability") },
                 onOpenPrivacy        = { navController.navigate("Privacy") },
+                onOpenRestoreData    = { navController.navigateDataHub("RestoreData") },
+                onRestoreComplete    = restoreComplete,
             )
         }
         composable("RestoreData") {
+            val restoreComplete = rememberBackupRestoreComplete(navController, navigationScope)
             RestoreDataScreen(
                 onBack               = { navController.popBackStack() },
-                onOpenBackupCenter   = { navController.navigate("BackupCenter") },
+                onOpenBackupCenter   = { navController.navigateDataHub("BackupCenter") },
                 onOpenImportCenter   = { navController.navigate("ImportCenter") },
                 onOpenDataPortability = { source -> navController.navigate("DataPortability/${Uri.encode(source)}") },
+                onRestoreComplete    = restoreComplete,
             )
         }
         composable("ImportCenter") {
@@ -547,6 +589,8 @@ val statsState by statsVm.state.collectAsStateWithLifecycle()
             } ?: viewModel(factory = GamificationViewModelFactory(app, ObjectBox.store))
             DataPortabilityScreen(
                 onBack = { navController.popBackStack() },
+                onOpenBackupCenter = { navController.navigateDataHub("BackupCenter") },
+                onOpenRestoreData = { navController.navigateDataHub("RestoreData") },
                 onRestoreComplete = {
                     dpScope.launch {
                         reconcileNotificationsAfterRestore(app)
@@ -573,6 +617,8 @@ val statsState by statsVm.state.collectAsStateWithLifecycle()
             DataPortabilityScreen(
                 sourceHint = Uri.decode(backStack.arguments?.getString("source").orEmpty()),
                 onBack     = { navController.popBackStack() },
+                onOpenBackupCenter = { navController.navigateDataHub("BackupCenter") },
+                onOpenRestoreData = { navController.navigateDataHub("RestoreData") },
                 onRestoreComplete = {
                     dpScope.launch {
                         reconcileNotificationsAfterRestore(app)
@@ -600,9 +646,10 @@ val statsState by statsVm.state.collectAsStateWithLifecycle()
             val gamState by gamificationVm.uiState.collectAsStateWithLifecycle()
             var showMakeupSheet by remember { mutableStateOf(false) }
             val ledgerNow by com.ironlog.app.ui.state.rememberPresentationTime()
-            LaunchedEffect(appState.history, appState.settings.weeklyGoalDays, ledgerNow) {
+            LaunchedEffect(appState.history, appState.settings.weeklyGoalDays) {
                 gamificationVm.refreshFromHistory(appState.history, appState.settings.weeklyGoalDays)
             }
+            LaunchedEffect(ledgerNow) { gamificationVm.refreshForClock(ledgerNow) }
 
             StatusWindowScreen(
                 state = gamState,
@@ -653,45 +700,47 @@ val statsState by statsVm.state.collectAsStateWithLifecycle()
 }
 
 internal suspend fun reconcileNotificationsAfterRestore(app: Application) {
-    withContext(Dispatchers.IO + NonCancellable) {
+    withContext(com.ironlog.app.data.objectbox.DatabaseIo + NonCancellable) {
         com.ironlog.app.services.WorkoutNotificationBridge.cancelReminderAfterDataMutation(app)
         com.ironlog.app.services.WorkoutForegroundService.clearOrphanedNotification(app)
         com.ironlog.app.services.NotificationCoordinator.reconcile(app, forceReschedule = true)
     }
 }
 
-private suspend fun settingsRepoSaveOnboardingDataFull(context: Context, draft: com.ironlog.app.ui.screens.onboarding.OnboardingDraft) {
-    val repo = SettingsRepository()
-    val raw  = repo.getString("ironlog_settings") ?: "{}"
-    val json = mergeOnboardingSettingsJson(raw, draft)
-    repo.setString("ironlog_settings", json.toString(), "json")
-    onboardingBaselineSettingsFromDraft(draft).forEach { (key, value) ->
-        // The immutable baseline weight is committed with calibration, Ledger event, and profile.
-        if (key == "baseline_bodyweight_kg") return@forEach
-        if (value == "true" || value == "false") {
-            repo.setBoolean(key, value.toBoolean())
-        } else {
-            repo.setString(key, value)
+private suspend fun settingsRepoSaveOnboardingDataFull(
+    context: Context,
+    draft: com.ironlog.app.ui.screens.onboarding.OnboardingDraft,
+    starterPlan: com.ironlog.app.data.model.FullPlanObject?,
+) {
+    // The permission page can be disposed before the final summary. Sample Android
+    // again here so a Settings revocation during the final page is never saved as granted.
+    val permissionSnapshot = kotlinx.coroutines.withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
+        val health = com.ironlog.app.data.health.HealthConnectRepository(context.applicationContext)
+        val available = health.isAvailable()
+        val grants = try {
+            if (available) health.grantedPermissions() else emptySet()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptySet()
         }
+        com.ironlog.app.ui.screens.onboarding.onboardingPermissionSnapshot(
+            androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled(),
+            available, grants, health.requiredPermissions,
+        )
     }
-    val calibrationBox = ObjectBox.store.boxFor(AthleteCalibrationEntity::class.java)
-    val existing = calibrationBox.query(AthleteCalibrationEntity_.offlineUserId.equal("local"))
-        .build().use { it.findFirst() }
-    val calibrationUpdatedAt = System.currentTimeMillis()
-    persistOnboardingBaselineAtomically(
-        store = ObjectBox.store,
-        calibration = buildCalibrationEntityFromOnboardingDraft(draft, existing, calibrationUpdatedAt),
-        bodyweightKg = draft.bodyweightKg.takeIf { it > 0 }?.toDouble(),
-        occurredAtMs = calibrationUpdatedAt,
+    val committedDraft = draft.copy(
+        notificationsGranted = permissionSnapshot.notificationsGranted,
+        healthConnectGranted = permissionSnapshot.healthConnected,
     )
-    if (draft.cloudAiApiKey.isNotBlank()) {
-        val provider = draft.cloudAiProviderPreset.ifBlank { "custom" }
-        CloudAiKeyStore.save(context, provider, draft.cloudAiApiKey)
-    }
-    // Commit this marker last. A crash or key/calibration failure must return the
-    // athlete to onboarding instead of launching a partially initialized ledger.
-    repo.setBoolean("onboarding_state_migrated_v1", true)
-    repo.setBoolean("onboarding_complete", true)
+    persistOnboardingSetup(ObjectBox.store, committedDraft, starterPlan, saveKey = {
+        kotlinx.coroutines.withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
+            CloudAiKeyStore.save(
+                context, draft.cloudAiProviderPreset.ifBlank { "custom" },
+                com.ironlog.app.ui.screens.onboarding.onboardingCloudBaseUrl(draft), draft.cloudAiApiKey,
+            )
+        }
+    })
     runCatching { com.ironlog.app.services.NotificationCoordinator.reconcile(context) }
 }
 
@@ -712,7 +761,7 @@ internal fun mergeOnboardingSettingsJson(
     // are available in Settings immediately after onboarding — without this the
     // cloud AI section shows a blank URL and cloudConfigured stays false.
     val onboardingProvider = com.ironlog.app.ui.screens.onboarding.OnboardingConfig.providerFor(draft.cloudAiProviderPreset)
-    json.put("cloudAiBaseUrl",       onboardingProvider.baseUrl)
+    json.put("cloudAiBaseUrl",       com.ironlog.app.ui.screens.onboarding.onboardingCloudBaseUrl(draft))
     json.put("cloudAiApiFormat",     onboardingProvider.apiFormat)
     json.put("cloudAiDisplayName",   onboardingProvider.displayName)
     if (draft.userName.isNotBlank()) json.put("userName", draft.userName)
@@ -784,6 +833,9 @@ internal suspend fun persistPendingRouteAndRevealTabs(
     revealTabs()
 }
 
+/** Tab-root Back policy: any tab other than Home (index 0) returns to Home before the app can close. */
+internal fun rootTabBackGoesHome(currentPage: Int): Boolean = currentPage != 0
+
 /** Notification route `Tabs` is the existing Home tab, never a second NavHost entry. */
 internal fun pendingTabIndex(route: String): Int? = when (route) {
     "Tabs", "Home" -> 0
@@ -802,8 +854,27 @@ private val AllowedPendingStackRoutes = setOf(
     "ImportCenter", "DataPortability", "AIPlan", "statusWindow",
 )
 
+// Uri.encode leaves these punctuation characters unescaped. A UTF-16 UID of 256
+// characters can need 2304 encoded characters (three UTF-8 bytes, each percent escaped).
+private const val MAX_PENDING_CARDIO_UID_LENGTH = 256
+private val PendingCardioRoute = Regex(
+    "(?:CardioRecording/(?:RUN|BIKE|WALK)/|CardioDetail/)([A-Za-z0-9_!~'()*.+%\\-]+)(\\?discard=(?:true|false))?",
+)
+private val PendingCardioSegment = Regex("(?:[A-Za-z0-9_!~'()*.+\\-]|%[0-9A-Fa-f]{2})+")
+
+internal fun isAllowedPendingCardioRoute(route: String): Boolean {
+    if (route.length > MAX_PENDING_CARDIO_UID_LENGTH * 9 + 64) return false
+    val match = PendingCardioRoute.matchEntire(route) ?: return false
+    if (route.startsWith("CardioDetail/") && match.groupValues[2].isNotEmpty()) return false
+    val segment = match.groupValues[1]
+    if (!PendingCardioSegment.matches(segment)) return false
+    // URLDecoder otherwise treats '+' as form whitespace; Uri.decode keeps it literal.
+    val uid = java.net.URLDecoder.decode(segment.replace("+", "%2B"), "UTF-8")
+    return uid.isNotBlank() && uid.length <= MAX_PENDING_CARDIO_UID_LENGTH
+}
+
 internal fun isAllowedPendingStackRoute(route: String): Boolean =
-    route in AllowedPendingStackRoutes ||
+    route in AllowedPendingStackRoutes || isAllowedPendingCardioRoute(route) ||
         (route.startsWith("ActiveWorkout/") && route.length in 15..512 &&
             route.removePrefix("ActiveWorkout/").matches(Regex("[A-Za-z0-9._~%+\\-]+")))
 
@@ -827,8 +898,22 @@ private fun Tabs(
     val workoutRepo  = remember { com.ironlog.app.data.repository.WorkoutRepository() }
     val scope       = rememberCoroutineScope()
     val pagerState  = rememberPagerState(initialPage = 0, pageCount = { TabScreens.size })
-
-
+    val currentPage = pagerState.currentPage
+    val density = LocalDensity.current.density
+    val scrollState = remember(currentPage) { TabBarScrollState() }
+    var compactBar by remember(currentPage) { mutableStateOf(false) }
+    val barScroll = remember(scrollState, density) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && pagerState.currentPage == currentPage) {
+                    // Only real content movement can compact. Pulling down at the top can still reveal labels.
+                    val travel = if (consumed.y == 0f && compactBar) available.y.coerceAtLeast(0f) else consumed.y
+                    compactBar = scrollState.scrollBy(travel / density)
+                }
+                return Offset.Zero
+            }
+        }
+    }
 
     // selectedTabIndex updates immediately on tap for a snappy indicator;
     // pagerState.currentPage syncs it back when the swipe gesture settles.
@@ -848,7 +933,7 @@ private fun Tabs(
 
     val tabSettingsFlow = remember(settingsRepo) {
         settingsRepo.observeStrings(setOf("active_workout_id", "active_workout_day_id",
-            "active_workout_day_name", "active_workout_start_ms"))
+            "active_workout_day_name", "active_workout_start_ms", "ironlog_settings"))
     }
     val tabSettings by tabSettingsFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
     LaunchedEffect(tabSettings) {
@@ -901,8 +986,22 @@ private fun Tabs(
         )
     }
 
-    val liquidGlassEnabled = com.ironlog.app.ui.theme.LocalLiquidGlassEnabled.current
+    val performanceMode = remember(tabSettings["ironlog_settings"]) {
+        runCatching { org.json.JSONObject(tabSettings["ironlog_settings"].orEmpty())
+            .optString("performanceMode", "balanced") }.getOrDefault("balanced")
+    }
+    // Do not allocate a refraction renderer before the persisted Battery choice is known.
+    val graphicsEnabled = tabSettings.containsKey("ironlog_settings") && navigationGraphicsEnabled(performanceMode)
+    val liquidGlassEnabled = com.ironlog.app.ui.theme.LocalLiquidGlassEnabled.current && graphicsEnabled
     val hazeState = rememberHazeState()
+
+    // Root-tab Back policy (CLAUDE-PHONE-002): page-level handlers (inline panels, Settings sub-pages) are
+    // composed later, so they win; at a non-Home tab root Back returns to Home; only Home root leaves the app.
+    // Registered before the pager so children take precedence. Uses the existing pager, no new Tabs entry.
+    androidx.activity.compose.BackHandler(enabled = rootTabBackGoesHome(pagerState.currentPage)) {
+        selectedTabIndex = 0
+        scope.launch { pagerState.animateScrollToPage(0) }
+    }
 
     Box(Modifier.fillMaxSize().background(colors.bg)) {
 
@@ -916,11 +1015,13 @@ private fun Tabs(
         ) {
             HorizontalPager(
                 state                 = pagerState,
+                modifier              = Modifier.nestedScroll(barScroll),
                 userScrollEnabled     = true,
                 beyondViewportPageCount = 1,
-            ) { page ->
+            ) { page -> androidx.compose.runtime.CompositionLocalProvider(LocalTabPageIsCurrent provides (page == pagerState.currentPage)) {
                 when (TabScreens[page].name) {
                     "Home" -> HomeScreen(
+                        onOpenCardio = { sport, uid -> navController.navigate("CardioRecording/${sport.name}/${Uri.encode(uid)}") },
                         onStartWorkout = { _, dayId ->
                             navController.navigate(if (dayId.isNotBlank()) "ActiveWorkout/${Uri.encode(dayId)}" else "ActiveWorkout")
                         },
@@ -953,6 +1054,7 @@ private fun Tabs(
                         onOpenAIPlan        = { navController.navigate("AIPlan") },
                     )
                     "Log" -> HistoryScreen(
+                        onOpenCardioActivity = { uid -> navController.navigate("CardioDetail/${Uri.encode(uid)}") },
                         onOpenProgressPhotos = { navController.navigate("ProgressPhotos") },
                         onGoHome = {
                             selectedTabIndex = 0
@@ -983,17 +1085,16 @@ private fun Tabs(
                     // Safety fallback — all tabs are explicitly covered above.
                     else -> Unit
                 }
-            }
+            } }
         }
 
         // ── Floating workout pill — sits just above the tab bar
         val activeWorkoutActive = !activeWorkoutId.isNullOrBlank()
         AnimatedVisibility(
-            visible  = activeWorkoutActive,
+            visible  = showFloatingWorkoutPill(activeWorkoutActive, pagerState.settledPage),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 92.dp),
+                .navigationBarsPadding(),
             enter = fadeIn(tween(180)) + scaleIn(spring(stiffness = 480f, dampingRatio = 0.45f), initialScale = 0.7f),
             exit  = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.7f),
         ) {
@@ -1003,6 +1104,8 @@ private fun Tabs(
                 activeWorkoutDayId = activeWorkoutDayId,
                 navController = navController,
                 colors = colors,
+                compact = compactBar,
+                motionAllowed = rememberWorkoutMotionAllowed(graphicsEnabled),
             )
         }
 
@@ -1010,10 +1113,14 @@ private fun Tabs(
         IronLogTabBar(
             selectedIndex = selectedTabIndex,
             onTabSelected = { index ->
+                scrollState.reset()
+                compactBar = false
                 selectedTabIndex = index
                 scope.launch { pagerState.animateScrollToPage(index) }
             },
             hazeState = hazeState,
+            graphicsEnabled = graphicsEnabled,
+            compact = compactBar,
             modifier  = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
@@ -1028,8 +1135,15 @@ private fun FloatingActiveWorkoutPill(
     activeWorkoutDayName: String?,
     activeWorkoutDayId: String?,
     navController: NavHostController,
-    colors: IronLogThemeTokens
+    colors: IronLogThemeTokens,
+    compact: Boolean,
+    motionAllowed: Boolean,
 ) {
+    val compaction by animateFloatAsState(
+        targetValue = if (compact) 1f else 0f,
+        animationSpec = if (motionAllowed) tween(260, easing = FastOutSlowInEasing) else snap(),
+        label = "workout_pill_compaction",
+    )
     var elapsedSeconds by remember(activeWorkoutStartMs) {
         mutableLongStateOf(
             if (activeWorkoutStartMs > 0L) (System.currentTimeMillis() - activeWorkoutStartMs) / 1000L else 0L
@@ -1048,41 +1162,78 @@ private fun FloatingActiveWorkoutPill(
         if (h > 0) "$h:${(m % 60).toString().padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}"
         else "${(m % 60).toString().padStart(2, '0')}:${(s % 60).toString().padStart(2, '0')}"
     }
-    Surface(
-        modifier = Modifier
-            .wrapContentWidth()
-            .widthIn(max = 280.dp)
-            .shadow(8.dp, RoundedCornerShape(999.dp))
-            .clickable {
-                navController.navigate(
-                    if (!activeWorkoutDayId.isNullOrBlank()) "ActiveWorkout/${Uri.encode(activeWorkoutDayId)}" else "ActiveWorkout"
-                )
-            },
-        color = colors.accent,
-        shape = RoundedCornerShape(999.dp),
+    Box(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 92.dp - 16.dp * compaction),
+        contentAlignment = BiasAlignment(horizontalBias = compaction, verticalBias = 1f),
     ) {
-        Row(
-            modifier             = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment    = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(Icons.Outlined.FitnessCenter, null, tint = colors.textOnAccent.copy(alpha = 0.85f), modifier = Modifier.size(13.dp))
-            Text(
-                text     = buildString {
-                    append(activeWorkoutDayName?.uppercase()?.take(12) ?: "WORKOUT")
-                    append(" · ")
-                    append(timerText)
+        val shape = RoundedCornerShape(percent = 50)
+        Surface(
+            modifier = Modifier
+                .widthIn(max = 280.dp)
+                .shadow(8.dp, shape)
+                .clip(shape)
+                .clickable(role = Role.Button, onClickLabel = "Open active workout") {
+                    navController.navigate(
+                        if (!activeWorkoutDayId.isNullOrBlank()) "ActiveWorkout/${Uri.encode(activeWorkoutDayId)}" else "ActiveWorkout"
+                    )
                 },
-                color        = colors.textOnAccent,
-                fontWeight   = FontWeight.ExtraBold,
-                fontSize     = IronLogType.meta.fontSize.sp,
-                letterSpacing = 0.4.sp,
-                maxLines     = 1,
-                overflow     = TextOverflow.Ellipsis,
-            )
-            Icon(Icons.Outlined.ChevronRight, null, tint = colors.textOnAccent.copy(alpha = 0.65f), modifier = Modifier.size(13.dp))
+            color = colors.accent,
+            shape = shape,
+        ) {
+            Row(
+                modifier = Modifier.heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(width = 36.dp + 12.dp * compaction, height = 48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Outlined.FitnessCenter,
+                        contentDescription = if (compact) "Active workout" else null,
+                        tint = colors.textOnAccent,
+                        modifier = Modifier.size(16.dp + 6.dp * compaction),
+                    )
+                }
+                AnimatedVisibility(
+                    visible = !compact,
+                    enter = expandHorizontally(
+                        expandFrom = Alignment.Start,
+                        animationSpec = if (motionAllowed) tween(260, easing = FastOutSlowInEasing) else snap(),
+                    ),
+                    exit = shrinkHorizontally(
+                        shrinkTowards = Alignment.Start,
+                        animationSpec = if (motionAllowed) tween(260, easing = FastOutSlowInEasing) else snap(),
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(end = 12.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "${activeWorkoutDayName?.uppercase()?.take(12) ?: "WORKOUT"} · $timerText",
+                            color = colors.textOnAccent,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = IronLogType.meta.fontSize.sp,
+                            letterSpacing = 0.4.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(
+                            Icons.Outlined.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.textOnAccent.copy(alpha = 0.65f),
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
+                }
+            }
         }
     }
 }
 
 
+
+internal fun showFloatingWorkoutPill(activeWorkout: Boolean, settledTab: Int): Boolean =
+    activeWorkout && settledTab != 0

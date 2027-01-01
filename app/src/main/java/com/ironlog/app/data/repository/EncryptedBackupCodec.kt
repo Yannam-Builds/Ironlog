@@ -17,19 +17,23 @@ object EncryptedBackupCodec {
 
     fun encrypt(plainText: String, passphrase: String, confirmation: String): String {
         require(passphrase.length >= 8 && passphrase == confirmation) { "Enter matching passphrases of at least 8 characters." }
+        val plainBytes = plainText.toByteArray(Charsets.UTF_8)
+        if ((plainBytes.size.toLong() + 18) / 3 * 4 + 1024 > minOf(com.ironlog.app.data.export.MAX_ENCRYPTED_BACKUP_BYTES, com.ironlog.app.data.export.supportedJsonBackupDocumentBytes()))
+            throw com.ironlog.app.data.export.BackupLimitExceededException()
         val random = SecureRandom()
         val salt = ByteArray(16).also(random::nextBytes)
         val iv = ByteArray(12).also(random::nextBytes)
-        val encrypted = crypt(Cipher.ENCRYPT_MODE, plainText.toByteArray(Charsets.UTF_8), passphrase, salt, iv, 120000)
+        val encrypted = crypt(Cipher.ENCRYPT_MODE, plainBytes, passphrase, salt, iv, 120000)
         return JSONObject().put("schema", SCHEMA).put("kdf", KDF).put("iterations", 120000)
             .put("saltB64", Base64.getEncoder().encodeToString(salt))
             .put("ivB64", Base64.getEncoder().encodeToString(iv))
             .put("ciphertextB64", Base64.getEncoder().encodeToString(encrypted))
-            .put("sha256", MessageDigest.getInstance("SHA-256").digest(plainText.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) })
+            .put("sha256", MessageDigest.getInstance("SHA-256").digest(plainBytes).joinToString("") { "%02x".format(it) })
             .put("exportedAt", System.currentTimeMillis()).toString(2)
     }
 
     fun decrypt(raw: String, passphrase: String): String {
+        require(raw.length <= minOf(com.ironlog.app.data.export.MAX_ENCRYPTED_BACKUP_BYTES, com.ironlog.app.data.export.supportedJsonBackupDocumentBytes())) { "Encrypted backup exceeds the supported document size." }
         val payload = JSONObject(raw)
         require(payload.optString("schema") == SCHEMA && payload.optString("kdf", KDF) == KDF) { "Unsupported encrypted backup." }
         val rawIterations = payload.opt("iterations") ?: 120000

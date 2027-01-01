@@ -49,11 +49,11 @@ class ProgressPhotoViewerInstrumentedTest {
     @Test fun dirtyNoteRequiresDiscardConfirmation() {
         content()
         compose.onNodeWithText("Notes").performTextReplacement("Unsaved synthetic note")
-        compose.onNodeWithText("CLOSE").performClick()
+        compose.onNodeWithText("Close").performClick()
         compose.onNodeWithText("Discard unsaved note?").assertIsDisplayed()
         compose.onNodeWithText("Keep editing").performClick()
         compose.onNodeWithText("Unsaved synthetic note").assertIsDisplayed()
-        compose.onNodeWithText("CLOSE").performClick()
+        compose.onNodeWithText("Close").performClick()
         compose.onNodeWithText("Discard").performClick()
         compose.onAllNodesWithText("PHOTO VIEWER").assertCountEquals(0)
     }
@@ -70,7 +70,7 @@ class ProgressPhotoViewerInstrumentedTest {
         content(viewerModifier = Modifier.height(260.dp), fontScale = 2f)
         compose.onNodeWithText("Notes").performScrollTo().performTextReplacement("Constrained synthetic draft")
         compose.onNodeWithText("SAVE NOTE").performScrollTo().assertIsDisplayed().performClick()
-        compose.onNodeWithText("CLOSE").performScrollTo().assertIsDisplayed().performClick()
+        compose.onNodeWithText("Close").performScrollTo().assertIsDisplayed().performClick()
         compose.onAllNodesWithText("Discard unsaved note?").assertCountEquals(0)
         compose.onAllNodesWithText("PHOTO VIEWER").assertCountEquals(0)
         compose.onNodeWithText("Photos host").assertIsDisplayed()

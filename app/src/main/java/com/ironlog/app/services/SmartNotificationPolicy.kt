@@ -12,6 +12,8 @@ import com.ironlog.app.data.repository.HistoryRepository
 import com.ironlog.app.domain.gamification.CreditedProof
 import com.ironlog.app.domain.gamification.StreakEngine
 import com.ironlog.app.domain.gamification.parseHistoryLocalDate
+import com.ironlog.app.domain.intelligence.TrainingDayPreferences
+import com.ironlog.app.domain.intelligence.TrainingSchedulePolicy
 import com.ironlog.app.ui.model.HistoryEntry
 import io.objectbox.Box
 import io.objectbox.BoxStore
@@ -37,7 +39,7 @@ internal object NotificationKeys {
     const val LAST_AUTO_BACKUP = "last_auto_backup_ms"
     const val AUTO_BACKUP_ENABLED = "auto_backup_enabled"
     const val LAST_APP_FOREGROUND_EPOCH_MS = "notification_last_app_foreground_epoch_ms"
-    const val DEFAULT_REMINDER_MINUTES = 8 * 60
+    const val DEFAULT_REMINDER_MINUTES = TrainingSchedulePolicy.DEFAULT_REMINDER_MINUTES
     const val DEFAULT_QUIET_START_MINUTES = 22 * 60
     const val DEFAULT_QUIET_END_MINUTES = 8 * 60
 }
@@ -237,19 +239,23 @@ object SmartCandidateGenerator {
         }
         val targetDays = readWeeklyGoalDays(settingsBox)
         val startOfWeek = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        val doneThisWeek = creditedHistory.count {
-            parseHistoryLocalDate(it.date, zoneId)?.isBefore(startOfWeek) == false
-        }
-        val daysLeftIncludingToday = 8 - today.dayOfWeek.value
+        val doneThisWeek = creditedHistory.mapNotNull { parseHistoryLocalDate(it.date, zoneId) }
+            .filter { !it.isBefore(startOfWeek) }.toSet().size
+        val settingsJson = readString(settingsBox, "ironlog_settings")
+            ?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
+        val trainingDays = TrainingDayPreferences.readFromSettings(settingsJson, targetDays)
+        val scheduleDay = TrainingSchedulePolicy.day(today, trainingDays, targetDays - doneThisWeek)
         val trainingEnabled = readBoolean(settingsBox, NotificationKeys.TRAINING_ENABLED, true)
 
-        if (trainingEnabled && !hasWorkoutToday && doneThisWeek < targetDays &&
-            targetDays - doneThisWeek >= daysLeftIncludingToday
-        ) {
+        if (trainingEnabled && !hasWorkoutToday && scheduleDay.shouldPrompt) {
             val remaining = targetDays - doneThisWeek
             candidates += NotificationCandidate(
                 "train_reminder_plan_aware", "training", "Training reminder",
-                "$remaining session${if (remaining == 1) "" else "s"} left this week. Schedule the next one when it fits.",
+                if (scheduleDay.isTrainingDay) {
+                    "Today is a scheduled training day. $remaining session${if (remaining == 1) "" else "s"} left this week."
+                } else {
+                    "$remaining session${if (remaining == 1) "" else "s"} left this week. Make room for a catch-up session when it fits."
+                },
                 100, "Home",
             )
         }
@@ -262,7 +268,7 @@ object SmartCandidateGenerator {
         val hasMeaningfulWorkout = history.any { entry ->
             entry.exercises.any { exercise -> exercise.sets.any { !it.isWarmup } }
         }
-        if (!hasBodyweightToday && hasMeaningfulWorkout) {
+        if (trainingEnabled && !hasBodyweightToday && hasMeaningfulWorkout) {
             candidates += NotificationCandidate(
                 "bw_reminder", "bodyweight", "Log body weight",
                 "A quick bodyweight entry keeps your trend accurate.", 40, "BodyWeight",
@@ -283,7 +289,7 @@ object SmartCandidateGenerator {
             now = now,
         )
         if (trainingEnabled && currentStreak >= 1 &&
-            !hasWorkoutToday && !currentWeekProtected
+            !hasWorkoutToday && !currentWeekProtected && scheduleDay.shouldPrompt
         ) {
             val remaining = (targetDays - doneThisWeek).coerceAtLeast(1)
             candidates += NotificationCandidate(

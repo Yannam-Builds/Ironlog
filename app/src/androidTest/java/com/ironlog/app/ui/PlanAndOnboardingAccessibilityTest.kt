@@ -23,7 +23,12 @@ import com.ironlog.app.data.model.FullPlanDay
 import com.ironlog.app.data.seed.ProgramTemplate
 import com.ironlog.app.domain.intelligence.ProgramRecommendation
 import com.ironlog.app.ui.context.ThemeProvider
+import com.ironlog.app.ui.screens.OnboardingScreen
+import com.ironlog.app.ui.screens.onboarding.OnboardingDraft
+import com.ironlog.app.ui.screens.onboarding.OnboardingViewModel
+import com.ironlog.app.ui.screens.onboarding.steps.Step2Registration
 import com.ironlog.app.ui.screens.onboarding.steps.Step4Quota
+import com.ironlog.app.ui.screens.onboarding.steps.Step9ProgramSetup
 import com.ironlog.app.ui.screens.plans.PlanExerciseMoveActions
 import com.ironlog.app.ui.screens.plans.ProgramDetailsContent
 import org.junit.Assert.assertEquals
@@ -35,11 +40,65 @@ import org.junit.runner.RunWith
 class PlanAndOnboardingAccessibilityTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun systemBackReturnsToWelcomeAndQuickStartKeepsDefaults() {
+        var completed: OnboardingDraft? = null
+        val vm = OnboardingViewModel()
+        content {
+            OnboardingScreen(
+                vm = vm,
+                onComplete = { draft, plan ->
+                    check(plan == null)
+                    completed = draft
+                },
+            )
+        }
+        compose.onNodeWithText("Personalize setup").performClick()
+        compose.onNodeWithText("Continue as Athlete").assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        compose.onNodeWithText("Quick start with defaults").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(OnboardingDraft(), completed)
+        }
+    }
+
+    @Test fun optionalNicknameCanBeSkippedOnShortLargeTextViewport() {
+        var advances = 0
+        content(fontScale = 2f) {
+            Column(Modifier.width(320.dp).height(310.dp)) {
+                Step2Registration(userName = "", onUserNameChange = {}, onNext = { advances++ })
+            }
+        }
+        compose.onNodeWithText("Continue as Athlete").performScrollTo().assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, advances) }
+    }
+
+    @Test fun starterPlanFooterSupportsRecommendedSelectionAndSkipping() {
+        var applied: ProgramTemplate? = null
+        var skips = 0
+        content {
+            var selected by remember { mutableStateOf<String?>(null) }
+            Column(Modifier.width(340.dp).height(520.dp)) {
+                Step9ProgramSetup(
+                    draft = OnboardingDraft(starterTemplateId = selected),
+                    onSkip = { skips++ },
+                    onApplyTemplate = { applied = it },
+                    onSelectionChange = { selected = it },
+                )
+            }
+        }
+        compose.onNodeWithText("Review recommended plan").assertIsDisplayed().performClick()
+        val recommended = compose.runOnIdle { requireNotNull(applied) }
+        compose.onNodeWithText(recommended.name).assertIsNotSelected().performClick().assertIsSelected()
+        compose.onNodeWithText("Review selected plan").assertIsDisplayed()
+        compose.onNodeWithText("Continue without a plan").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, skips) }
+    }
+
     @Test fun weekdaysHaveDistinctNamesStatesAndFortyEightDpTargetsAtLargeFont() {
         content(fontScale = 2f) {
             var days by remember { mutableStateOf(setOf(0)) }
             Column(Modifier.width(320.dp).height(460.dp)) {
-                Step4Quota(days, { day -> days = if (day in days) days - day else days + day }, "kg", {}, {})
+                Step4Quota(days, { day -> days = if (day in days) days - day else days + day }, {})
             }
         }
         val weekdays = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -57,7 +116,7 @@ class PlanAndOnboardingAccessibilityTest {
     @Test fun finalTrainingDayCannotBeDeselected() {
         var toggles = 0
         content {
-            Step4Quota(setOf(0), { toggles++ }, "kg", {}, {})
+            Step4Quota(setOf(0), { toggles++ }, {})
         }
         compose.onNodeWithContentDescription("Monday").performScrollTo().assertIsOn().performClick().assertIsOn()
         compose.runOnIdle { assertEquals(0, toggles) }

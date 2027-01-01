@@ -2,6 +2,7 @@ package com.ironlog.app.services
 
 import java.io.File
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -43,21 +44,34 @@ class WorkoutNotificationLifecycleContractTest {
             "src/main/java/com/ironlog/app/services/NotificationServices.kt"
         ).readText()
 
-        assertTrue(source.contains("Uri.parse(\"ironlog://workout/${'$'}{Uri.encode(workoutId)}/rest-complete\")"))
+        assertTrue(source.contains("\"ironlog://workout/${'$'}{Uri.encode(workoutId)}/rest-complete\".toUri()"))
         assertTrue(source.contains("restCompleteRequestCode(workoutId)"))
     }
 
     @Test
-    fun `first set service startup is awaited inside the serialized mutation`() {
+    fun `logged sets await timer startup inside the serialized mutation`() {
         val source = projectRoot.resolve(
-            "src/main/java/com/ironlog/app/ui/screens/workout/ActiveWorkoutScreen.kt"
+            "src/main/java/com/ironlog/app/ui/screens/workout/ActiveWorkoutViewModel.kt"
         ).readText()
-        val start = source.indexOf("private suspend fun startTimerOnFirstSet")
-        val end = source.indexOf("private fun syncForegroundNotification", start)
+        val screen = projectRoot.resolve("src/main/java/com/ironlog/app/ui/screens/workout/ActiveWorkoutScreen.kt").readText()
+        val start = source.indexOf("private suspend fun refreshTimerAfterLoggedSet")
+        val end = source.indexOf("private fun requestForegroundService", start)
 
         assertTrue(start >= 0)
         assertTrue(end > start)
-        assertFalse(source.substring(start, end).contains("viewModelScope.launch"))
+        val timer = source.substring(start, end)
+        assertFalse(timer.contains("viewModelScope.launch"))
+        assertTrue(timer.indexOf("settingsRepo.setLongSettingsIfStringMatches(") in 0 until
+            timer.lastIndexOf("requestForegroundService(workoutId, nowMs)"))
+        for ((logMethod, saveSet) in listOf("logSet" to "workoutRepo.addSet(", "logPendingWarmup" to "workoutRepo.insertSetAt(")) {
+            val log = source.substringAfter("fun $logMethod(").substringBefore("\n    }")
+            val lock = log.indexOf("mutationMutex.withLock")
+            val save = log.indexOf(saveSet)
+            val refresh = log.indexOf("refreshTimerAfterLoggedSet()")
+            assertTrue("$logMethod must await the timer after saving under the same lock", lock in 0 until save && save < refresh)
+        }
+        assertTrue("The actual screen must log through the serialized ViewModel", screen.contains("vm.logSet("))
+        assertTrue(screen.contains("vm.logPendingWarmup("))
     }
 
     @Test
@@ -79,14 +93,16 @@ class WorkoutNotificationLifecycleContractTest {
             "src/main/java/com/ironlog/app/ui/state/WorkoutTerminalCleanup.kt"
         ).readText()
         val activeWorkout = projectRoot.resolve(
-            "src/main/java/com/ironlog/app/ui/screens/workout/ActiveWorkoutScreen.kt"
+            "src/main/java/com/ironlog/app/ui/screens/workout/ActiveWorkoutViewModel.kt"
         ).readText()
+        val screen = projectRoot.resolve("src/main/java/com/ironlog/app/ui/screens/workout/ActiveWorkoutScreen.kt").readText()
         val navigator = projectRoot.resolve(
             "src/main/java/com/ironlog/app/navigation/AppNavigator.kt"
         ).readText()
 
         assertTrue(terminal.contains("withContext(NonCancellable)"))
         assertTrue(activeWorkout.contains("commitWorkoutTerminalMutation { workoutRepo.abandonWorkout(id) }"))
+        assertTrue(screen.contains("vm.discardWorkout("))
         assertTrue(navigator.contains("commitWorkoutTerminalMutation {"))
         assertTrue(navigator.contains("workoutRepo.abandonWorkout(requestedId)"))
     }
@@ -199,13 +215,14 @@ class WorkoutNotificationLifecycleContractTest {
         val screen = projectRoot.resolve(
             "src/main/java/com/ironlog/app/ui/screens/workout/ActiveWorkoutScreen.kt"
         ).readText()
+        val viewModel = projectRoot.resolve("src/main/java/com/ironlog/app/ui/screens/workout/ActiveWorkoutViewModel.kt").readText()
         val actions = projectRoot.resolve(
             "src/main/java/com/ironlog/app/services/WorkoutNotificationActionQueue.kt"
         ).readText()
 
         assertTrue(timer.contains("REST_PAUSED_REMAINING_MS"))
         assertTrue(actions.contains("PAUSE_REST"))
-        assertTrue(screen.contains("SyncPausedRest"))
+        assertTrue(viewModel.contains("SyncPausedRest"))
         assertTrue(screen.contains("vm.syncRestFromPersistence()"))
     }
 
@@ -214,12 +231,14 @@ class WorkoutNotificationLifecycleContractTest {
         val screen = projectRoot.resolve(
             "src/main/java/com/ironlog/app/ui/screens/workout/ActiveWorkoutScreen.kt"
         ).readText()
-        val resumeReconciliation = screen
+        val viewModel = projectRoot.resolve("src/main/java/com/ironlog/app/ui/screens/workout/ActiveWorkoutViewModel.kt").readText()
+        assertTrue(viewModel.contains("fun reconcileForegroundNotificationOnResume()"))
+        val resumeReconciliation = viewModel
             .substringAfter("fun reconcileForegroundNotificationOnResume()")
             .substringBefore("\n    /**")
 
-        assertTrue(screen.contains("requestForegroundService"))
-        assertTrue(screen.contains("Android blocked the status notification"))
+        assertTrue(viewModel.contains("requestForegroundService"))
+        assertTrue(viewModel.contains("Android blocked the status notification"))
         assertTrue(screen.contains("vm.reconcileForegroundNotificationOnResume()"))
         assertTrue(resumeReconciliation.contains("mutationMutex.withLock"))
         assertTrue(resumeReconciliation.contains("settingsRepo.getActiveWorkoutId()"))
@@ -230,10 +249,10 @@ class WorkoutNotificationLifecycleContractTest {
         )
         assertTrue(resumeReconciliation.contains("requestForegroundService(workoutId, startMs)"))
         assertFalse(resumeReconciliation.contains("foregroundStartPending"))
-        assertTrue(
-            screen.indexOf("setLongSettingsIfStringMatches") <
-                screen.indexOf("_timerStarted.value = true"),
-        )
+        val persist = viewModel.indexOf("setLongSettingsIfStringMatches")
+        val publish = viewModel.indexOf("_timerStarted.value = true")
+        assertTrue("The durable timer write must exist", persist >= 0)
+        assertTrue("Timer state is published only after its durable write", publish > persist)
     }
 
     @Test
@@ -297,8 +316,9 @@ class WorkoutNotificationLifecycleContractTest {
             "src/main/java/com/ironlog/app/services/NotificationServices.kt"
         ).readText()
         val activeWorkout = projectRoot.resolve(
-            "src/main/java/com/ironlog/app/ui/screens/workout/ActiveWorkoutScreen.kt"
+            "src/main/java/com/ironlog/app/ui/screens/workout/ActiveWorkoutViewModel.kt"
         ).readText()
+        val screen = projectRoot.resolve("src/main/java/com/ironlog/app/ui/screens/workout/ActiveWorkoutScreen.kt").readText()
         val navigator = projectRoot.resolve(
             "src/main/java/com/ironlog/app/navigation/AppNavigator.kt"
         ).readText()
@@ -314,6 +334,8 @@ class WorkoutNotificationLifecycleContractTest {
         assertTrue(bridge.contains("NotificationDeliveryResult.POLICY_SUPPRESSED"))
         assertTrue(bridge.contains("withContext(NonCancellable)"))
         assertTrue(activeWorkout.split("cancelReminderAfterDataMutation").size >= 3)
+        assertTrue(screen.contains("vm.completeWorkout("))
+        assertTrue(screen.contains("vm.discardWorkout("))
         assertTrue(navigator.contains("bodyVm.addAndAwait"))
         assertTrue(navigator.contains("bodyVm.removeAndAwait"))
         assertTrue(navigator.contains("cancelReminderAfterDataMutation"))
@@ -343,11 +365,14 @@ class WorkoutNotificationLifecycleContractTest {
 
         listOf(
             "historyRepository.deleteWorkouts(toDelete)",
-            "historyRepository.updateWorkout(",
-            "historyRepository.deleteWorkout(entry.id)",
         ).forEach { write ->
             val writeIndex = history.indexOf(write)
             val cleanupIndex = history.indexOf("dismissReminderAfterHistoryMutation(context)", writeIndex)
+            assertTrue("Missing post-commit reminder cleanup after $write", writeIndex >= 0 && cleanupIndex > writeIndex)
+        }
+        listOf("historyRepo.updateCompletedWorkout(", "historyRepo.deleteWorkout(").forEach { write ->
+            val writeIndex = historicalHost.indexOf(write)
+            val cleanupIndex = historicalHost.indexOf("dismissReminderAfterHistoricalWorkoutSave(context)", writeIndex)
             assertTrue("Missing post-commit reminder cleanup after $write", writeIndex >= 0 && cleanupIndex > writeIndex)
         }
 
@@ -413,7 +438,8 @@ class WorkoutNotificationLifecycleContractTest {
             navigator.indexOf("internal suspend fun reconcileNotificationsAfterRestore"),
             navigator.indexOf("private suspend fun settingsRepoSaveOnboardingDataFull"),
         )
-        assertTrue(durableBoundary.contains("withContext(Dispatchers.IO + NonCancellable)"))
+        // CLAUDE-PHONE-009: database work now runs on the ObjectBox-releasing DatabaseIo pool; still NonCancellable.
+        assertTrue(durableBoundary.contains("withContext(com.ironlog.app.data.objectbox.DatabaseIo + NonCancellable)"))
         assertTrue(durableBoundary.contains("cancelReminderAfterDataMutation(app)"))
         assertTrue(durableBoundary.contains("clearOrphanedNotification(app)"))
         assertTrue(durableBoundary.contains("NotificationCoordinator.reconcile(app, forceReschedule = true)"))
@@ -426,7 +452,9 @@ class WorkoutNotificationLifecycleContractTest {
                 index = navigator.indexOf(restoreCall, index + restoreCall.length)
             }
         }
-        assertTrue("Every restore destination must enter the durable boundary", callIndexes.size == 3)
+        assertEquals("Three existing restore paths plus the shared advanced-restore callback", 4, callIndexes.size)
+        assertEquals("Both advanced restore screens must use the shared callback", 2,
+            Regex("onRestoreComplete\\s*=\\s*restoreComplete").findAll(navigator).count())
         callIndexes.forEach { callIndex ->
             val refreshIndex = navigator.indexOf("appVm.refresh().join()", callIndex)
             assertTrue(
@@ -445,15 +473,18 @@ class WorkoutNotificationLifecycleContractTest {
         val screen = projectRoot.resolve(
             "src/main/java/com/ironlog/app/ui/screens/workout/ActiveWorkoutScreen.kt"
         ).readText()
+        val viewModel = projectRoot.resolve("src/main/java/com/ironlog/app/ui/screens/workout/ActiveWorkoutViewModel.kt").readText()
         val taskRemoved = service.substring(
             service.indexOf("override fun onTaskRemoved"),
             service.indexOf("override fun onBind"),
         )
 
         assertTrue(taskRemoved.contains("!isSessionActive(owner.workoutId)"))
-        assertFalse(screen.contains("private val restControlMutex = Mutex()"))
-        assertTrue(screen.split("mutationMutex.withLock").size >= 8)
-        assertTrue(screen.contains("commitRestControl("))
-        assertTrue(screen.contains("restControlPending"))
+        assertFalse(viewModel.contains("private val restControlMutex = Mutex()"))
+        assertTrue(viewModel.split("mutationMutex.withLock").size >= 8)
+        assertTrue(viewModel.contains("commitRestControl("))
+        assertTrue(viewModel.contains("restControlPending"))
+        assertTrue(screen.contains("vm.restControlPending.collectAsStateWithLifecycle()"))
+        assertTrue(screen.contains("dispatch = vm::dispatch"))
     }
 }

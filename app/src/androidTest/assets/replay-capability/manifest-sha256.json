@@ -1,0 +1,12 @@
+{
+  "source": "IronLogWeb/web/dist-replay",
+  "purpose": "Instrumentation-only synthetic mountain capability harness",
+  "sha256": {
+    "replay.html": "2c54d5e4406e95f855a5e88ac2b7bde0fe8de1bbb2859eb75619d14a94fce86a",
+    "assets/maplibre-gl-worker-Br3j0JGE.js": "8f1d61da119b6435280520b6e81896d47858d83e2af76b2288015425550d8dc4",
+    "assets/replay-Ct4xWiiD.js": "ecd3570b019a781570a238adbf7c5b3c0f61ffc5efe47f244807a498dcf984fb",
+    "assets/replay-fSXeWJEa.css": "1600845077eddaed5e880d8701db456848ae3ee5ff1c977ac7aeb5e5ae976961",
+    "LICENSE-maplibre.txt": "ee5fc05a0677eaf69601d2c7db0d9ecd6cc27c3abc1d0733bc9ed34707cf8ef2"
+  },
+  "licenseSource": "maplibre-gl 6.16.0/LICENSE.txt"
+}

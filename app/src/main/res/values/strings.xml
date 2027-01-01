@@ -7,4 +7,11 @@
     <string name="health_connect_rationale_title">IronLog + Health Connect</string>
     <string name="health_connect_rationale_body">IronLog reads recent sleep, resting heart rate, and HRV as read-only context. This build does not use these values to change your readiness score. It does not write workouts or body weight to Health Connect and does not send Health Connect data to Cloud AI. Recovery, readiness, and training estimates are informational and are not medical advice. IronLog does not diagnose, treat, or prevent any condition. Your data remains under Android Health Connect permission controls, and you can revoke access at any time.</string>
     <string name="action_done">Done</string>
+    <string name="widget_iron_ledger">Iron Ledger</string>
+    <string name="widget_next_workout">Next Workout</string>
+    <string name="widget_training_week">Training Week</string>
+    <string name="widget_body_weight">Body Weight</string>
+    <string name="widget_weekly_activity">Weekly Activity</string>
+    <string name="body_weight_widget_description">Latest weight and recent weight trend</string>
+    <string name="training_summary_widget_description">Weekly training totals and active days</string>
 </resources>

@@ -1,5 +1,11 @@
 package com.ironlog.app.data.repository
 
+import com.ironlog.app.data.export.CardioBackupCodec
+import com.ironlog.app.data.export.CardioBackupRows
+import com.ironlog.app.data.export.CardioPointStage
+import kotlinx.coroutines.ensureActive
+import com.ironlog.app.data.objectbox.CardioSessionEntity
+import com.ironlog.app.data.objectbox.CardioSessionEntity_
 import com.ironlog.app.data.history.HistoricalExerciseSnapshotCodec
 import com.ironlog.app.data.history.captureHistoricalExerciseSnapshot
 import com.ironlog.app.data.objectbox.AppSettingEntity
@@ -32,6 +38,7 @@ import com.ironlog.app.data.objectbox.WorkoutExerciseEntity_
 import com.ironlog.app.data.objectbox.WorkoutImportProvenanceMigration
 import com.ironlog.app.data.objectbox.WorkoutSetEntity
 import com.ironlog.app.data.objectbox.WorkoutSetEntity_
+import com.ironlog.app.domain.gamification.fastestPositiveMileTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -90,6 +97,9 @@ data class ImportCounts(
     val athleteCalibrations: Int = 0,
     val gamificationProfiles: Int = 0,
     val ironLedgerEvents: Int = 0,
+    val cardioSessions: Int = 0,
+    val cardioPoints: Int = 0,
+    val cardioEvents: Int = 0,
 )
 
 data class ImportPreview(
@@ -126,16 +136,32 @@ class ImportExportRepository(
             recoveryDirectory ?: java.io.File(ObjectBox.filesDirectory, "restore-recovery"),
             "${com.ironlog.app.BuildConfig.APPLICATION_ID}.fileprovider",
         )
+
+    internal suspend fun hasRecoveryPhotoCopies(): Boolean =
+        withContext(Dispatchers.IO) { snapshotStore().hasPhotoCopies() }
+
+    internal suspend fun removeRecoveryPhotoCopies() = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
+        // Checkpoint creation and restore use this same database write lock.
+        store.runInTx { snapshotStore().removePhotoCopies() }
+    }
+
     companion object {
         const val EXPORT_TYPE = "ironlog_watermelon_export"
         const val EXPORT_VERSION = 1
     }
 
-    suspend fun exportDatabase(): JSONObject = withContext(Dispatchers.IO) {
-        store.callInReadTx { exportRows() }
+    suspend fun exportDatabase(binaryRoutes: Boolean = true, routeCache: java.io.File? = null): JSONObject = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
+        store.callInReadTx {
+            CardioBackupCodec.validateLocal(store)
+            exportRows(binaryRoutes = binaryRoutes, routeCache = routeCache).also { com.ironlog.app.data.export.requireBackupJsonFits(it, com.ironlog.app.data.export.supportedJsonBackupDocumentBytes().toLong() / 2) }
+        }
     }
 
-    private fun exportRows(): JSONObject {
+    private fun exportRows(
+        includeCardioPoints: Boolean = true,
+        binaryRoutes: Boolean = true,
+        routeCache: java.io.File? = null,
+    ): JSONObject {
         val exercises = store.boxFor(ExerciseEntity::class.java).all
         val exerciseMuscles = store.boxFor(ExerciseMuscleEntity::class.java).all
         val plans = store.boxFor(PlanEntity::class.java).all
@@ -143,6 +169,15 @@ class ImportExportRepository(
         val planExercises = store.boxFor(PlanExerciseEntity::class.java).all
         val workouts = store.boxFor(WorkoutEntity::class.java).all
             .filter { isTransferableBackupWorkoutStatus(it.status) }
+        // Older builds could move a workout without moving its finish time. Repair only
+        // these detached export rows, never the local database or an incoming document.
+        var reconstructedFinishes = 0
+        workouts.forEach { workout ->
+            if (workout.completedAt?.let { it < workout.startedAt } == true) {
+                workout.completedAt = Math.addExact(workout.startedAt, workout.durationSeconds * 1000L)
+                reconstructedFinishes++
+            }
+        }
         val transferableWorkoutIds = workouts.mapTo(mutableSetOf(), WorkoutEntity::uid)
         val workoutExercises = store.boxFor(WorkoutExerciseEntity::class.java).all
             .filter { it.workoutUid in transferableWorkoutIds }
@@ -162,6 +197,8 @@ class ImportExportRepository(
             .put("version", EXPORT_VERSION)
             .put("type", EXPORT_TYPE)
             .put("exportedAt", java.time.Instant.now().toString())
+            .also { if (reconstructedFinishes > 0) it.put("reconstructedFinishCount", reconstructedFinishes) }
+            .put("cardio", if (includeCardioPoints) CardioBackupCodec.export(store, binaryRoutes, routeCache) else CardioBackupCodec.localMetadata(store))
             .also { payload ->
                 appearanceBackupStore?.snapshot()?.let { snapshot ->
                     payload.put("appearance", AppearanceBackupCodec.encode(snapshot))
@@ -180,7 +217,10 @@ class ImportExportRepository(
                     .put("workout_sets", JSONArray().apply { workoutSets.forEach { put(JSONObject().put("id", it.uid).put("workout_exercise_id", it.workoutExerciseUid).put("set_index", it.setIndex).put("weight", it.weight).put("reps", it.reps).put("rpe", it.rpe ?: JSONObject.NULL).put("rir", it.rir ?: JSONObject.NULL).put("rest_seconds", it.restSeconds).put("is_warmup", it.isWarmup).put("is_dropset", it.isDropset).put("is_amrap", it.isAmrap).put("to_failure", it.toFailure).put("notes", it.notes.orEmpty()).put("completed_at", it.completedAt ?: JSONObject.NULL).put("created_at", it.createdAt).put("updated_at", it.updatedAt)) } })
                     .put("body_measurements", JSONArray().apply { body.forEach { put(JSONObject().put("id", it.uid).put("measured_at", it.measuredAt).put("bodyweight", it.bodyweight ?: JSONObject.NULL).put("waist", it.waist ?: JSONObject.NULL).put("chest", it.chest ?: JSONObject.NULL).put("arm", it.arm ?: JSONObject.NULL).put("thigh", it.thigh ?: JSONObject.NULL).put("notes", it.notes).put("created_at", it.createdAt).put("updated_at", it.updatedAt)) } })
                     .put("progress_photos", JSONArray().apply { photos.forEach { put(JSONObject().put("id", it.uid).put("file_uri", it.fileUri).put("taken_at", it.takenAt).put("bodyweight", it.bodyweight ?: JSONObject.NULL).put("notes", it.notes).put("created_at", it.createdAt).put("updated_at", it.updatedAt)) } })
-                    .put("app_settings", JSONArray().apply { settings.forEach { put(JSONObject().put("id", it.key).put("key", it.key).put("value", it.value).put("value_type", it.valueType).put("updated_at", it.updatedAt)) } })
+                    .put("app_settings", JSONArray().apply { settings.forEach {
+                        val value = if (it.key == IRONLOG_SETTINGS_KEY) transferableAppSettings(it.value) else it.value
+                        put(JSONObject().put("id", it.key).put("key", it.key).put("value", value).put("value_type", it.valueType).put("updated_at", it.updatedAt))
+                    } })
                     .put("athlete_calibrations", JSONArray().apply {
                         athleteCalibrations.forEach {
                             put(
@@ -357,10 +397,22 @@ class ImportExportRepository(
         return count
     }
 
-    fun previewImportPayload(text: String, existingData: JSONObject? = null): ImportPreview {
-        val raw = runCatching { JSONObject(text) }
-            .onFailure { Timber.w(it, "previewImportPayload: invalid JSON") }
-            .getOrNull() ?: return ImportPreview(valid = false, format = "invalid_json", reason = "Invalid JSON", errors = listOf("Invalid JSON"))
+    fun previewImportPayload(text: String, existingData: JSONObject? = null): ImportPreview =
+        previewPayload(parsePreviewJson(text), existingData)
+
+    private fun parsePreviewJson(text: String): JSONObject? {
+        return runCatching { JSONObject(text) }
+            .onFailure { Timber.w(it, "previewImportPayload: invalid JSON") }.getOrNull()
+    }
+
+    private fun previewPayload(
+        raw: JSONObject?,
+        existingData: JSONObject?,
+        verifyCardio: (JSONObject?) -> Unit = { cardio ->
+            stageCardio(cardio).use { stage -> CardioBackupCodec.decode(cardio, stage) {} }
+        },
+    ): ImportPreview {
+        if (raw == null) return ImportPreview(valid = false, format = "invalid_json", reason = "Invalid JSON", errors = listOf("Invalid JSON"))
         val format = detectImportFormat(raw)
         if (format == "unknown") return ImportPreview(valid = false, format = format, reason = "Unsupported payload format.", errors = listOf("Unsupported payload format."))
 
@@ -382,7 +434,20 @@ class ImportExportRepository(
         if (normalizedPayload.optString("type") != EXPORT_TYPE || normalizedPayload.optInt("version") != EXPORT_VERSION) {
             return ImportPreview(valid = false, format = format, reason = "Unsupported backup format", errors = listOf("Unsupported backup format"))
         }
+        try {
+            require(!normalizedPayload.has("cardio") || normalizedPayload.optJSONObject("cardio") != null) { "Invalid cardio backup section" }
+            verifyCardio(normalizedPayload.optJSONObject("cardio"))
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            return ImportPreview(valid = false, format = format, reason = error.message ?: "Invalid cardio backup", errors = listOf(error.message ?: "Invalid cardio backup"))
+        }
         val rawData = normalizedPayload.optJSONObject("data") ?: return ImportPreview(valid = false, format = format, reason = "Missing data object", errors = listOf("Missing data object"))
+        val reconstructed = normalizedPayload.optInt("reconstructedFinishCount", 0)
+        if (reconstructed > 0) {
+            val label = if (reconstructed == 1) "finish time was" else "finish times were"
+            warnings.add("$reconstructed workout $label calculated from the start and duration during export.")
+        }
         val appearancePayload = normalizedPayload.optJSONObject("appearance")
         if (appearancePayload != null && AppearanceBackupCodec.decode(appearancePayload) == null) {
             warnings.add("Appearance settings use a newer format and will be ignored; training data can still be restored.")
@@ -393,7 +458,12 @@ class ImportExportRepository(
         val data = runtimeSanitization.data
         
         val validation = validateBackupData(data, existingData)
-        val counts = buildImportCounts(validation.data)
+        val cardioSection = normalizedPayload.optJSONObject("cardio")
+        val counts = buildImportCounts(validation.data).copy(
+            cardioSessions = cardioSection?.optJSONArray("sessions")?.length() ?: 0,
+            cardioPoints = runCatching { CardioBackupCodec.pointCount(cardioSection) }.getOrDefault(0),
+            cardioEvents = cardioSection?.optJSONArray("events")?.length() ?: 0,
+        )
         val duplicateExerciseNames = findDuplicateExerciseNames(data.optJSONArray("exercises"))
         val relationshipWarnings = if (existingData == null) buildRelationshipWarnings(data) else emptyList()
         val unsupportedRows = getUnsupportedRows(data) + runtimeSanitization.skippedRows
@@ -436,19 +506,65 @@ class ImportExportRepository(
         )
     }
 
-    suspend fun previewRestore(text: String, mode: String): RestoreImpact = withContext(Dispatchers.IO) {
+    suspend fun previewRestore(text: String, mode: String, keepExistingCardio: Boolean = false): RestoreImpact = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         require(mode in setOf("merge", "append", "replace")) { "Unknown restore mode" }
-        val normalized = normalizePayloadForImport(JSONObject(text)).also { payload ->
+        if (text.length > com.ironlog.app.data.export.supportedJsonBackupDocumentBytes())
+            throw com.ironlog.app.data.export.BackupLimitExceededException()
+        val cancellation = kotlin.coroutines.coroutineContext
+        val raw = JSONObject(text)
+        val normalized = normalizePayloadForImport(raw).also { payload ->
             val sanitized = sanitizeBackupRuntimeData(payload.getJSONObject("data"))
             payload.put("data", sanitized.data)
         }
-        store.callInReadTx {
-            val existing = exportRows()
-            val preview = previewImportPayload(text, existing.getJSONObject("data").takeIf { mode != "replace" })
-            RestoreImpact(preview, backupFingerprint(existing), replacementRemovals(
-                existing.getJSONObject("data"), normalized.getJSONObject("data"), mode == "replace"
-            ), mode)
+        val cardio = normalized.optJSONObject("cardio")
+        stageCardio(cardio).use { stage ->
+            var incoming: CardioBackupRows? = null
+            val checked = previewPayload(raw, null) { section ->
+                incoming = CardioBackupCodec.decode(section, stage) { cancellation.ensureActive() }
+            }
+            store.callInReadTx {
+                val existing = exportRows(includeCardioPoints = false)
+                var preview = if (mode == "replace" || incoming == null) checked
+                    else previewPayload(raw, existing.getJSONObject("data")) {}
+                if (mode != "replace" && preview.valid) {
+                    val existingSessions = store.boxFor(CardioSessionEntity::class.java).all
+                    val incomingSessions = checkNotNull(incoming).sessions
+                    val existingIds = existingSessions.map { it.uid }.toSet()
+                    val conflicts = incomingSessions.filter { it.uid in existingIds }
+                    val error = if (!keepExistingCardio && conflicts.isNotEmpty()) {
+                        "Cardio session already exists. Choose Keep existing cardio to skip matching IDs."
+                    } else runCatching {
+                        CardioBackupCodec.requireSingleOwner(existingSessions + incomingSessions.filterNot { it.uid in existingIds })
+                    }.exceptionOrNull()?.message
+                    if (error != null) preview = preview.copy(valid = false, reason = error, errors = preview.errors + error)
+                    else if (conflicts.isNotEmpty()) preview = preview.copy(
+                        warnings = preview.warnings + "Keeping ${conflicts.size} existing cardio activities with matching IDs.",
+                    )
+                }
+                RestoreImpact(preview, localDatabaseFingerprint(existing), replacementRemovals(
+                    existing.getJSONObject("data"), normalized.getJSONObject("data"), mode == "replace",
+                    existing.optJSONObject("cardio"), normalized.optJSONObject("cardio")
+                ).toMutableMap().apply {
+                    if (mode == "replace" && preview.valid) {
+                        val removed = stage?.countMissingFrom { emit ->
+                            CardioBackupCodec.forEachStoredPoint(store) {
+                                cancellation.ensureActive()
+                                emit(it.identity)
+                            }
+                        } ?: store.boxFor(com.ironlog.app.data.objectbox.CardioTrackPointEntity::class.java).count().toInt()
+                        if (removed > 0) put("cardio_points", removed) else remove("cardio_points")
+                    }
+                }, mode)
+            }
         }
+    }
+
+    private fun stageCardio(section: JSONObject?, jobId: String? = null): CardioPointStage? {
+        if (section == null || runCatching { CardioBackupCodec.pointCount(section) }.getOrDefault(0) == 0) return null
+        val base = recoveryDirectory?.parentFile ?: (if (boxStore == null) ObjectBox.filesDirectory
+            else java.io.File(System.getProperty("java.io.tmpdir")))
+        val job = jobId?.let { value -> runCatching { java.util.UUID.fromString(value) }.getOrNull() }
+        return CardioPointStage.create(java.io.File(base, "restore-staging"), job)
     }
 
     suspend fun runConfirmedImport(
@@ -456,76 +572,175 @@ class ImportExportRepository(
         mode: String = "merge",
         expectedDatabaseFingerprint: String? = null,
         trustedRecoveryFile: java.io.File? = null,
-    ): ImportPreview = withContext(Dispatchers.IO) {
+        restoreJobId: String? = null,
+        keepExistingCardio: Boolean = false,
+        onPhase: (String) -> Unit = {},
+        checkStop: () -> Unit = {},
+    ): ImportPreview = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         require(mode in setOf("merge", "append", "replace")) { "Unknown restore mode" }
+        if (text.length > com.ironlog.app.data.export.supportedJsonBackupDocumentBytes())
+            throw com.ironlog.app.data.export.BackupLimitExceededException()
+        if (restoreJobId != null) restoreReceipt(restoreJobId)?.let { return@withContext it }
+        onPhase("Validating backup")
         val raw = runCatching { JSONObject(text) }
             .onFailure { Timber.e(it, "runConfirmedImport: failed to parse backup JSON") }
             .getOrElse { throw IllegalArgumentException("Corrupt or empty backup file: ${it.message}", it) }
-        var preview = previewImportPayload(text)
-        require(preview.valid) { preview.reason ?: "Invalid payload" }
-        require(mode != "replace" || preview.replacementSafe) { "Replacement blocked: fix invalid or orphan rows first. Use merge to import valid rows." }
-        require(mode != "replace" || expectedDatabaseFingerprint != null) { "Preview and confirm replacement first." }
+        val cancellation = kotlin.coroutines.coroutineContext
+        val checkActive = {
+            cancellation.ensureActive()
+            checkStop()
+        }
         val normalized = normalizePayloadForImport(raw)
-        val runtimeSanitization = sanitizeBackupRuntimeData(normalized.getJSONObject("data"))
-        normalized.put("data", runtimeSanitization.data)
-        val importedAppearance = AppearanceBackupCodec.decode(normalized.optJSONObject("appearance"))
-        val previousAppearance = if (importedAppearance != null) appearanceBackupStore?.snapshot() else null
-        var appearanceMutationStarted = false
-        val sanitizedPayloadText = normalized.toString()
-        val hasImportedExercises = (normalized.optJSONObject("data")?.optJSONArray("exercises")?.length() ?: 0) > 0
-        var skippedRelationshipRows = 0
-        var recoveryPath: String? = null
-        var recoveredPhotos: Map<String, String> = emptyMap()
-        val snapshots by lazy { snapshotStore() }
-        try {
-        store.runInTx {
-            val existing = exportRows()
-            if (expectedDatabaseFingerprint != null) check(backupFingerprint(existing) == expectedDatabaseFingerprint) { "Data changed since preview. Review the restore again." }
-            val mergeData = existing.getJSONObject("data").takeIf { mode != "replace" }
-            preview = previewImportPayload(sanitizedPayloadText, mergeData)
-            require(preview.valid) { preview.reason ?: "Invalid payload" }
-            normalized.put("data", validateBackupData(normalized.getJSONObject("data"), mergeData).data)
-            backfillMissingAthleteStateRows(normalized.getJSONObject("data"))
-            check(store.boxFor(WorkoutEntity::class.java).query(WorkoutEntity_.status.equal("active")).build().use { it.count() } == 0L) {
-                "Finish or discard your active workout before restoring data."
-            }
-            if (mode == "replace") {
-                val before = existing
-                check(backupFingerprint(before) == expectedDatabaseFingerprint) { "Data changed since preview. Review the restore again." }
-                check(previewImportPayload(before.toString()).replacementSafe) { "Current data cannot be checkpointed safely. Nothing was replaced." }
-                val checkpoint = snapshots.save(before)
-                check(previewImportPayload(checkpoint.readText()).replacementSafe) { "Recovery snapshot validation failed. Nothing was replaced." }
-                recoveryPath = checkpoint.absolutePath
-            }
-            if (trustedRecoveryFile != null) recoveredPhotos = snapshots.restorePhotoReferences(trustedRecoveryFile, text)
-            if (mode == "replace") clearUserDataTables(clearExercises = hasImportedExercises)
-            skippedRelationshipRows = importData(normalized.getJSONObject("data"), mergeSingletons = mode != "replace", recoveredPhotos = recoveredPhotos)
-            // Imported history and the local athlete snapshot are one fact. Resolve them before
-            // the restore transaction commits so intelligence/widgets never observe stale profile
-            // bodyweight between the import result and the first UI refresh.
-            reconcileCurrentAthleteBodyweightInTransaction(store)
-            if (preview.workouts > 0) markLedgerImportedHistory()
-            if (importedAppearance != null && appearanceBackupStore != null) {
-                appearanceMutationStarted = true
-                appearanceBackupStore.replace(importedAppearance)
+        stageCardio(normalized.optJSONObject("cardio"), restoreJobId).use { stage ->
+            try {
+                lateinit var incomingCardio: CardioBackupRows
+                var preview = previewPayload(raw, null) { section ->
+                    incomingCardio = CardioBackupCodec.decode(section, stage, checkActive)
+                }
+                require(preview.valid) { preview.reason ?: "Invalid payload" }
+                require(mode != "replace" || preview.replacementSafe) { "Replacement blocked: fix invalid or orphan rows first. Use merge to import valid rows." }
+                require(mode != "replace" || expectedDatabaseFingerprint != null) { "Preview and confirm replacement first." }
+                val runtimeSanitization = sanitizeBackupRuntimeData(normalized.getJSONObject("data"))
+                val cardioOnlyMerge = mode != "replace" && normalized.has("cardio") &&
+                    runtimeSanitization.data.keys().asSequence().all { section ->
+                        runtimeSanitization.data.optJSONArray(section)?.length() == 0
+                    }
+                normalized.put("data", runtimeSanitization.data)
+                val importedAppearance = AppearanceBackupCodec.decode(normalized.optJSONObject("appearance"))
+                val previousAppearance = if (importedAppearance != null) appearanceBackupStore?.snapshot() else null
+                var appearanceMutationStarted = false
+                val hasImportedExercises = (normalized.optJSONObject("data")?.optJSONArray("exercises")?.length() ?: 0) > 0
+                var skippedRelationshipRows = 0
+                var recoveryPath: String? = null
+                var recoveredPhotos: Map<String, String> = emptyMap()
+                val snapshots by lazy { snapshotStore() }
+                try {
+                    onPhase("Checking current data")
+                    store.runInTx {
+                        val existing = exportRows(includeCardioPoints = false)
+                        if (expectedDatabaseFingerprint != null) check(localDatabaseFingerprint(existing) == expectedDatabaseFingerprint) { "Data changed since preview. Review the restore again." }
+                        val mergeData = existing.getJSONObject("data").takeIf { mode != "replace" }
+                        preview = previewPayload(normalized, mergeData) {}
+                        require(preview.valid) { preview.reason ?: "Invalid payload" }
+                        normalized.put("data", validateBackupData(normalized.getJSONObject("data"), mergeData).data)
+                        if (!cardioOnlyMerge) backfillMissingAthleteStateRows(normalized.getJSONObject("data"))
+                        check(store.boxFor(WorkoutEntity::class.java).query(WorkoutEntity_.status.equal("active")).build().use { it.count() } == 0L) {
+                            "Finish or discard your active workout before restoring data."
+                        }
+                        check(store.boxFor(CardioSessionEntity::class.java).all.none {
+                            it.status in setOf("PREPARING", "RECORDING", "PAUSED", "AUTOPAUSED", "FINALIZING") ||
+                                (mode == "replace" && it.status == "INTERRUPTED")
+                        }) { "Finish or discard your active cardio session before restoring data." }
+                        if (mode == "replace") {
+                            onPhase("Saving recovery snapshot")
+                            val before = exportRows()
+                            com.ironlog.app.data.export.requireBackupJsonFits(before, com.ironlog.app.data.export.supportedJsonBackupDocumentBytes().toLong() / 2)
+                            // The preview fingerprint was checked inside this same write transaction.
+                            val strengthCheckpoint = JSONObject().put("version", EXPORT_VERSION).put("type", EXPORT_TYPE).put("data", before.getJSONObject("data"))
+                            check(previewImportPayload(strengthCheckpoint.toString()).replacementSafe) { "Current data cannot be checkpointed safely. Nothing was replaced." }
+                            val checkpoint = snapshots.save(before)
+                            val checkpointPayload = JSONObject(checkpoint.readText())
+                            check(backupFingerprint(checkpointPayload) == backupFingerprint(before) &&
+                                AppearanceBackupCodec.decode(checkpointPayload.optJSONObject("appearance")) == AppearanceBackupCodec.decode(before.optJSONObject("appearance"))) {
+                                "Recovery snapshot validation failed. Nothing was replaced."
+                            }
+                            recoveryPath = checkpoint.absolutePath
+                        }
+                        if (trustedRecoveryFile != null) recoveredPhotos = snapshots.restorePhotoReferences(trustedRecoveryFile, text)
+                        checkActive()
+                        onPhase("Restoring workouts and GPS routes")
+                        val settings = SettingsRepository(store.boxFor(AppSettingEntity::class.java))
+                        val localCloudSettings = cloudSettingsForDevice(settings.getStringBlocking(IRONLOG_SETTINGS_KEY))
+                        if (mode == "replace") clearUserDataTables(clearExercises = hasImportedExercises)
+                        CardioBackupCodec.importRows(store, incomingCardio, stage, keepExisting = mode != "replace" && keepExistingCardio) {
+                            checkActive()
+                        }
+                        if (!cardioOnlyMerge) {
+                            skippedRelationshipRows = importData(
+                                normalized.getJSONObject("data"),
+                                mergeSingletons = mode != "replace",
+                                recoveredPhotos = recoveredPhotos,
+                                localCloudSettings = localCloudSettings,
+                            )
+                            // Resolve linked strength data and athlete state before the transaction commits.
+                            reconcileCurrentAthleteBodyweightInTransaction(store)
+                            if (preview.workouts > 0) markLedgerImportedHistory()
+                        }
+                        checkActive()
+                        onPhase("Finishing restore")
+                        if (restoreJobId != null) saveRestoreReceipt(restoreJobId, preview, recoveryPath)
+                        if (importedAppearance != null && appearanceBackupStore != null) {
+                            appearanceMutationStarted = true
+                            appearanceBackupStore.replace(importedAppearance)
+                        }
+                    }
+                } catch (error: Throwable) {
+                    if (appearanceMutationStarted && previousAppearance != null && appearanceBackupStore != null) {
+                        runCatching { appearanceBackupStore.replace(previousAppearance) }
+                            .exceptionOrNull()
+                            ?.let(error::addSuppressed)
+                    }
+                    if (recoveredPhotos.isNotEmpty()) runCatching { snapshots.discardRestoredPhotos(recoveredPhotos) }.exceptionOrNull()?.let(error::addSuppressed)
+                    if (error is io.objectbox.exception.DbFullException) {
+                        throw IllegalStateException("Restore needs more database space. Your existing activities were kept.", error)
+                    }
+                    throw error
+                }
+                preview.copy(
+                    recoverySnapshot = recoveryPath,
+                    warnings = preview.warnings +
+                        (if (runtimeSanitization.skippedRows > 0) listOf("${runtimeSanitization.skippedRows} live-session or runtime row${if (runtimeSanitization.skippedRows == 1) "" else "s"} excluded safely.") else emptyList()) +
+                        (if (skippedRelationshipRows > 0) listOf("$skippedRelationshipRows orphan rows skipped safely.") else emptyList()),
+                    unsupportedRows = preview.unsupportedRows + runtimeSanitization.skippedRows + skippedRelationshipRows,
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                if (restoreJobId != null) stage?.preserveForRestart()
+                throw cancelled
             }
         }
-        } catch (error: Throwable) {
-            if (appearanceMutationStarted && previousAppearance != null && appearanceBackupStore != null) {
-                runCatching { appearanceBackupStore.replace(previousAppearance) }
-                    .exceptionOrNull()
-                    ?.let(error::addSuppressed)
-            }
-            if (recoveredPhotos.isNotEmpty()) runCatching { snapshots.discardRestoredPhotos(recoveredPhotos) }.exceptionOrNull()?.let(error::addSuppressed)
-            throw error
-        }
-        preview.copy(
-            recoverySnapshot = recoveryPath,
-            warnings = preview.warnings +
-                (if (runtimeSanitization.skippedRows > 0) listOf("${runtimeSanitization.skippedRows} live-session or runtime row${if (runtimeSanitization.skippedRows == 1) "" else "s"} excluded safely.") else emptyList()) +
-                (if (skippedRelationshipRows > 0) listOf("$skippedRelationshipRows orphan rows skipped safely.") else emptyList()),
-            unsupportedRows = preview.unsupportedRows + runtimeSanitization.skippedRows + skippedRelationshipRows,
+    }
+
+    internal suspend fun completedRestore(jobId: String): ImportPreview? =
+        withContext(com.ironlog.app.data.objectbox.DatabaseIo) { restoreReceipt(jobId) }
+
+    private fun restoreReceipt(jobId: String): ImportPreview? {
+        val box = store.boxFor(AppSettingEntity::class.java)
+        val row = box.query(AppSettingEntity_.key.equal("last_restore_receipt")).build().use { it.findFirst() }
+            ?: return null
+        val receipt = JSONObject(row.value)
+        if (receipt.optString("jobId") != jobId) return null
+        return ImportPreview(
+            valid = true,
+            workouts = receipt.getInt("workouts"),
+            sets = receipt.getInt("sets"),
+            recoverySnapshot = receipt.optString("snapshot").takeIf { it.isNotBlank() },
         )
+    }
+
+    /** This receipt commits with the data so a restarted worker cannot reapply the restore. */
+    private fun saveRestoreReceipt(jobId: String, preview: ImportPreview, snapshot: String?) {
+        val box = store.boxFor(AppSettingEntity::class.java)
+        val row = box.query(AppSettingEntity_.key.equal("last_restore_receipt")).build().use { it.findFirst() }
+            ?: AppSettingEntity()
+        row.key = "last_restore_receipt"
+        row.value = JSONObject()
+            .put("jobId", jobId)
+            .put("workouts", preview.workouts)
+            .put("sets", preview.sets)
+            .put("snapshot", snapshot.orEmpty())
+            .toString()
+        row.valueType = "json"
+        row.updatedAt = System.currentTimeMillis()
+        box.put(row)
+    }
+
+    /** Local point history is streamed into the preview fingerprint, never decoded as an import. */
+    private fun localDatabaseFingerprint(metadata: JSONObject): String {
+        CardioBackupCodec.validateLocal(store)
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        digest.update(backupFingerprint(metadata).toByteArray(Charsets.UTF_8))
+        CardioBackupCodec.updateStoredPointDigest(store, digest)
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
     }
 
     private fun markLedgerImportedHistory() {
@@ -861,6 +1076,7 @@ class ImportExportRepository(
     }
 
     private fun clearUserDataTables(clearExercises: Boolean) {
+        CardioBackupCodec.clear(store)
         store.boxFor(WorkoutSetEntity::class.java).removeAll()
         store.boxFor(WorkoutExerciseEntity::class.java).removeAll()
         store.boxFor(WorkoutEntity::class.java).removeAll()
@@ -879,7 +1095,9 @@ class ImportExportRepository(
         store.boxFor(IronLedgerEventEntity::class.java).removeAll()
     }
 
-    private fun importData(data: JSONObject, mergeSingletons: Boolean, recoveredPhotos: Map<String, String> = emptyMap()): Int {
+    private fun importData(
+        data: JSONObject, mergeSingletons: Boolean, recoveredPhotos: Map<String, String>, localCloudSettings: JSONObject,
+    ): Int {
         val exercisesBox = store.boxFor(ExerciseEntity::class.java)
         val exerciseMusclesBox = store.boxFor(ExerciseMuscleEntity::class.java)
         val plansBox = store.boxFor(PlanEntity::class.java)
@@ -1190,6 +1408,7 @@ class ImportExportRepository(
             photosBox.put(row)
         }
 
+        var importedAppSettings = false
         (data.optJSONArray("app_settings") ?: JSONArray()).forEachObject { o ->
             val key = o.optString("key").trim()
             if (key.isBlank()) return@forEachObject
@@ -1199,10 +1418,19 @@ class ImportExportRepository(
                 valueType = o.optString("value_type", "string")
                 updatedAt = o.optLong("updated_at", 0L)
             }
+            if (key == IRONLOG_SETTINGS_KEY) {
+                val merged = JSONObject(transferableAppSettings(row.value))
+                localCloudSettings.keys().forEach { merged.put(it, localCloudSettings.get(it)) }
+                row.value = merged.toString()
+                importedAppSettings = true
+            }
             settingsBox.query(AppSettingEntity_.key.equal(key)).build().use { q ->
                 q.findFirst()?.let { row.objectBoxId = it.objectBoxId }
             }
             settingsBox.put(row)
+        }
+        if (!mergeSingletons && !importedAppSettings && localCloudSettings.length() > 0) {
+            SettingsRepository(settingsBox).setStringBlocking(IRONLOG_SETTINGS_KEY, localCloudSettings.toString(), "json")
         }
 
         (data.optJSONArray("athlete_calibrations") ?: JSONArray()).forEachObject { o ->
@@ -1249,7 +1477,7 @@ class ImportExportRepository(
                         row.baselinePullups = maxOf(row.baselinePullups, existing.baselinePullups)
                         row.baselineBenchKg = maxOf(row.baselineBenchKg, existing.baselineBenchKg)
                         row.baselineLatPulldownKg = maxOf(row.baselineLatPulldownKg, existing.baselineLatPulldownKg)
-                        row.baselineMileRunSeconds = maxOf(row.baselineMileRunSeconds, existing.baselineMileRunSeconds)
+                        row.baselineMileRunSeconds = fastestPositiveMileTime(sequenceOf(row.baselineMileRunSeconds, existing.baselineMileRunSeconds))
                     }
                 }
             }

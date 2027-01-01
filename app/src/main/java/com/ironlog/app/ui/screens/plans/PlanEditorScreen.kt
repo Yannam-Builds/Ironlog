@@ -1,5 +1,6 @@
-﻿package com.ironlog.app.ui.screens.plans
+package com.ironlog.app.ui.screens.plans
 
+import androidx.core.graphics.toColorInt
 import com.ironlog.app.ui.theme.appGapDp
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
@@ -8,6 +9,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -16,11 +19,15 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.NoteAlt
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -33,20 +40,25 @@ import com.ironlog.app.domain.intelligence.CloudAiKeyStore
 import com.ironlog.app.domain.intelligence.ProgramRules
 import com.ironlog.app.ui.viewmodel.AppDataViewModel
 import com.valentinilk.shimmer.shimmer
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.*
 import com.ironlog.app.ui.theme.Text
 import com.ironlog.app.ui.theme.typographyTextStyle
+import com.ironlog.app.ui.components.InlineDisclosure
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -69,11 +81,8 @@ import com.ironlog.app.ui.model.UiPlanExercise
 import com.ironlog.app.ui.theme.IronLogRadius
 import com.ironlog.app.ui.theme.IronLogType
 import com.ironlog.app.ui.viewmodel.PlansViewModel
-import com.ironlog.app.util.buildFilterChipOptions
-import com.ironlog.app.util.getExerciseFilterSummary
-import com.ironlog.app.util.matchesExerciseFilter
-import com.ironlog.app.util.queryExerciseSearch
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
@@ -85,6 +94,7 @@ private val DAY_COLORS = listOf("#FF4500", "#0080FF", "#00C170", "#A020F0", "#FF
 
 private val rulesJson = Json { ignoreUnknownKeys = true }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlanEditorScreen(
     planId: String,
@@ -101,8 +111,8 @@ fun PlanEditorScreen(
     val appState by appVm.state.collectAsStateWithLifecycle()
     val cloudSettings = appState.settings
     val credentialRevision by CloudAiKeyStore.revision.collectAsStateWithLifecycle()
-    val cloudApiKey = remember(credentialRevision, cloudSettings.cloudAiProviderPreset) {
-        CloudAiKeyStore.load(context, cloudSettings.cloudAiProviderPreset)
+    val cloudApiKey = remember(credentialRevision, cloudSettings.cloudAiProviderPreset, cloudSettings.cloudAiBaseUrl) {
+        CloudAiKeyStore.load(context, cloudSettings.cloudAiProviderPreset, cloudSettings.cloudAiBaseUrl)
     }
     val cloudConfigured = cloudApiKey.isNotBlank()
         && cloudSettings.cloudAiBaseUrl.isNotBlank()
@@ -113,12 +123,11 @@ fun PlanEditorScreen(
         settingsRepo.observePlanExerciseNotesVisible()
     }.collectAsStateWithLifecycle(initialValue = true)
 
-    var editDayIdx by remember(planId) { mutableStateOf(0) }
+    var editDayIdx by remember(planId) { mutableIntStateOf(0) }
     var showAddDay by remember { mutableStateOf(false) }
     var dayName by remember { mutableStateOf("") }
-    var libSearch by remember { mutableStateOf("") }
-    var debouncedLibSearch by remember { mutableStateOf("") }
-    var libMuscle by remember { mutableStateOf<String?>(null) }
+    var pickerDayId by remember(planId) { mutableStateOf<String?>(null) }
+    var editorActionError by remember(planId) { mutableStateOf<String?>(null) }
     var allExercises by remember { mutableStateOf<List<LegacyExerciseShape>>(emptyList()) }
 
     var editingPlanName by remember { mutableStateOf(false) }
@@ -128,12 +137,20 @@ fun PlanEditorScreen(
     var dayNameInput by remember { mutableStateOf("") }
 
     var rules by remember { mutableStateOf(ProgramRules()) }
+    var rulesExpanded by rememberSaveable(planId) { mutableStateOf(false) }
     var showNotesSettings by remember { mutableStateOf(false) }
     var deletingPlanNotes by remember { mutableStateOf(false) }
     var notesSettingsError by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) { allExercises = exerciseRepo.getExercisesSnapshot() }
-    LaunchedEffect(libSearch) { delay(170); debouncedLibSearch = libSearch }
+    LaunchedEffect(Unit) {
+        try {
+            allExercises = withContext(Dispatchers.IO) { exerciseRepo.getExercisesSnapshot() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            editorActionError = "Could not load the exercise library. Open Add exercise to retry."
+        }
+    }
     LaunchedEffect(planId) {
         val raw = settingsRepo.getString(programProgressionRulesKey(planId))
         if (!raw.isNullOrBlank()) {
@@ -156,12 +173,6 @@ fun PlanEditorScreen(
     val activeDay = plan.days.getOrNull(editDayIdx)
     var reordering by remember(planId) { mutableStateOf(false) }
     var reorderError by remember(planId) { mutableStateOf<String?>(null) }
-    val libMuscles = remember(allExercises) { buildFilterChipOptions(allExercises, includeCategory = false, includeEquipment = false) }
-    val filteredExercises = remember(allExercises, debouncedLibSearch, libMuscle) {
-        val base = allExercises.filter { ex -> libMuscle == null || matchesExerciseFilter(ex, libMuscle) }
-        queryExerciseSearch(base, debouncedLibSearch)
-    }
-
     val lazyListState = rememberLazyListState()
     suspend fun moveExercise(fromKey: Any?, toKey: Any?) {
         val day = activeDay ?: return
@@ -193,7 +204,7 @@ fun PlanEditorScreen(
     ) {
         item {
             ScreenHeader(
-                title = "EDIT PLAN",
+                title = "Edit plan",
                 onBack = onBack,
                 action = {
                     IconButton(onClick = { notesSettingsError = null; showNotesSettings = true }) {
@@ -205,6 +216,11 @@ fun PlanEditorScreen(
                     }
                 },
             )
+        }
+        editorActionError?.let { message ->
+            item(key = "editor-action-error") {
+                Text(message, color = c.danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
         }
         if (reorderError != null || reordering) {
             item(key = "reorder-status") {
@@ -228,38 +244,30 @@ fun PlanEditorScreen(
                     Button(onClick = {
                         if (planNameInput.isNotBlank()) vm.renamePlan(plan.id, planNameInput.trim())
                         editingPlanName = false
-                    }, colors = ButtonDefaults.buttonColors(containerColor = c.accent)) { Text("SAVE", color = c.textOnAccent) }
+                    }, colors = ButtonDefaults.buttonColors(containerColor = c.accent)) { Text("Save", color = c.textOnAccent) }
                 }
             } else {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
                     planNameInput = plan.name; editingPlanName = true
                 }) {
-                    Text(plan.name, color = c.text, fontWeight = FontWeight.Black, fontSize = IronLogType.title.fontSize.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(plan.name, color = c.text, fontWeight = FontWeight.Bold, fontSize = IronLogType.title.fontSize.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Spacer(Modifier.width(appGapDp(6.dp)))
-                    Text("✏", color = c.muted, fontSize = IronLogType.body.fontSize.sp)
+                    Icon(Icons.Outlined.Edit, contentDescription = "Rename plan", tint = c.muted, modifier = Modifier.size(20.dp))
                 }
             }
             Spacer(Modifier.height(appGapDp(8.dp)))
             val isDeloadWeek = rules.deloadEveryWeeks > 0 && rules.currentWeek % rules.deloadEveryWeeks == 0
+            if (isDeloadWeek) {
+                Text("DELOAD WEEK · Reduce load and volume for recovery", color = c.warning,
+                    modifier = Modifier.padding(bottom = 8.dp))
+            }
             androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = appSpacedBy(8.dp)) {
                 itemsIndexed(plan.days) { idx, day ->
                     AssistChip(
                         onClick = { editDayIdx = idx },
                         label = {
-                            if (isDeloadWeek) {
-                                Row(horizontalArrangement = appSpacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(day.name, color = if (idx == editDayIdx) c.accent else c.text)
-                                    Text(
-                                        "DELOAD",
-                                        color = c.warning,
-                                        fontSize = 8.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 0.3.sp,
-                                    )
-                                }
-                            } else {
-                                Text(day.name, color = if (idx == editDayIdx) c.accent else c.text)
-                            }
+                            Text(day.name, color = if (idx == editDayIdx) c.accent else c.text)
                         },
                     )
                 }
@@ -287,15 +295,33 @@ fun PlanEditorScreen(
                 shape = RoundedCornerShape(IronLogRadius.xl.dp),
             ) {
                 Column(Modifier.fillMaxWidth().appPadding(16.dp), verticalArrangement = appSpacedBy(10.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { rulesExpanded = !rulesExpanded },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .semantics { stateDescription = if (rulesExpanded) "Expanded" else "Collapsed" },
+                        contentPadding = PaddingValues(0.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = appSpacedBy(4.dp)) {
+                            Text("Program rules", color = c.text, fontWeight = FontWeight.SemiBold)
+                            Text("Week ${rules.currentWeek} of ${rules.blockLengthWeeks} · ${when (rules.progressionModel) {
+                                "linear" -> "Linear"
+                                "percent_1rm" -> "${rules.percent1RM}% estimated 1RM"
+                                "rpe_rir" -> "RPE ${rules.rpeTarget} / RIR ${rules.rirTarget}"
+                                else -> "Double progression"
+                            }}", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
+                        }
+                        Icon(if (rulesExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = null, tint = c.muted)
+                    }
+                    InlineDisclosure(expanded = rulesExpanded) {
+                    Column(verticalArrangement = appSpacedBy(10.dp)) {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = appSpacedBy(8.dp)) {
                         Column {
-                            Text("PROGRAM RULES", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(700), letterSpacing = 1.2.sp)
+                            Text("Program rules", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(700), letterSpacing = 0.sp)
                             Text("Week ${rules.currentWeek} of ${rules.blockLengthWeeks}", color = c.text, fontWeight = FontWeight.Bold, fontSize = IronLogType.title.fontSize.sp)
                         }
                         Row(horizontalArrangement = appSpacedBy(6.dp)) {
                             Box(
                                 Modifier
-                                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                     .border(1.dp, c.cardBorder, RoundedCornerShape(IronLogRadius.full.dp))
                                     .clickable {
                                         val max = rules.blockLengthWeeks
@@ -306,7 +332,7 @@ fun PlanEditorScreen(
                             ) { Text("−", color = c.accent, fontWeight = FontWeight.Bold) }
                             Box(
                                 Modifier
-                                    .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                     .border(1.dp, c.cardBorder, RoundedCornerShape(IronLogRadius.full.dp))
                                     .clickable {
                                         val max = rules.blockLengthWeeks
@@ -318,7 +344,7 @@ fun PlanEditorScreen(
                         }
                     }
 
-                    Row(horizontalArrangement = appSpacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = appSpacedBy(8.dp), verticalArrangement = appSpacedBy(8.dp)) {
                         listOf("double_progression" to "Double", "linear" to "Linear", "percent_1rm" to "%1RM", "rpe_rir" to "RPE/RIR").forEach { (id, label) ->
                             val active = rules.progressionModel == id
                             Box(
@@ -326,12 +352,13 @@ fun PlanEditorScreen(
                                     .background(if (active) c.accent else c.surface, RoundedCornerShape(IronLogRadius.full.dp))
                                     .border(1.dp, if (active) c.accent else c.cardBorder, RoundedCornerShape(IronLogRadius.full.dp))
                                     .clickable { saveRules(rules.copy(progressionModel = id)) }
+                                    .heightIn(min = 48.dp).wrapContentHeight()
                                     .padding(horizontal = 12.dp, vertical = 6.dp),
                             ) { Text(label, color = if (active) c.textOnAccent else c.muted, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight(600)) }
                         }
                     }
 
-                    Row(horizontalArrangement = appSpacedBy(8.dp)) {
+                    FlowRow(horizontalArrangement = appSpacedBy(8.dp), verticalArrangement = appSpacedBy(8.dp)) {
                         listOf(3, 4, 5, 6).forEach { weeks ->
                             val active = rules.blockLengthWeeks == weeks
                             Box(
@@ -339,13 +366,14 @@ fun PlanEditorScreen(
                                     .background(if (active) c.accent else c.surface, RoundedCornerShape(IronLogRadius.full.dp))
                                     .border(1.dp, if (active) c.accent else c.cardBorder, RoundedCornerShape(IronLogRadius.full.dp))
                                     .clickable { saveRules(rules.copy(blockLengthWeeks = weeks, currentWeek = minOf(rules.currentWeek, weeks), deloadEveryWeeks = weeks)) }
+                                    .heightIn(min = 48.dp).wrapContentHeight()
                                     .padding(horizontal = 12.dp, vertical = 6.dp),
                             ) { Text("${weeks}wk", color = if (active) c.textOnAccent else c.muted, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight(600)) }
                         }
                     }
 
                     if (rules.progressionModel == "percent_1rm") {
-                        Row(horizontalArrangement = appSpacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = appSpacedBy(8.dp), verticalArrangement = appSpacedBy(8.dp)) {
                             listOf(65, 70, 75, 80, 85).forEach { pct ->
                                 val active = rules.percent1RM == pct
                                 Box(
@@ -353,6 +381,7 @@ fun PlanEditorScreen(
                                         .background(if (active) c.accent else c.surface, RoundedCornerShape(IronLogRadius.full.dp))
                                         .border(1.dp, if (active) c.accent else c.cardBorder, RoundedCornerShape(IronLogRadius.full.dp))
                                         .clickable { saveRules(rules.copy(percent1RM = pct)) }
+                                        .heightIn(min = 48.dp).wrapContentHeight()
                                         .padding(horizontal = 12.dp, vertical = 6.dp),
                                 ) { Text("$pct%", color = if (active) c.textOnAccent else c.muted, fontSize = IronLogType.meta.fontSize.sp) }
                             }
@@ -360,7 +389,7 @@ fun PlanEditorScreen(
                     }
 
                     if (rules.progressionModel == "rpe_rir") {
-                        Row(horizontalArrangement = appSpacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = appSpacedBy(8.dp), verticalArrangement = appSpacedBy(8.dp)) {
                             listOf(7, 8, 9).forEach { rpe ->
                                 val active = rules.rpeTarget == rpe
                                 Box(
@@ -368,6 +397,7 @@ fun PlanEditorScreen(
                                         .background(if (active) c.accent else c.surface, RoundedCornerShape(IronLogRadius.full.dp))
                                         .border(1.dp, if (active) c.accent else c.cardBorder, RoundedCornerShape(IronLogRadius.full.dp))
                                         .clickable { saveRules(rules.copy(rpeTarget = rpe, rirTarget = maxOf(0, 10 - rpe))) }
+                                        .heightIn(min = 48.dp).wrapContentHeight()
                                         .padding(horizontal = 12.dp, vertical = 6.dp),
                                 ) { Text("RPE $rpe", color = if (active) c.textOnAccent else c.muted, fontSize = IronLogType.meta.fontSize.sp) }
                             }
@@ -375,6 +405,8 @@ fun PlanEditorScreen(
                     }
 
                     Text("Active workouts use these as suggested targets only. Logged sets are never rewritten.", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                    }
+                    }
                 }
             }
         }
@@ -383,6 +415,7 @@ fun PlanEditorScreen(
             item {
                 val dayId = activeDay.id
                 var dayMenuExpanded by remember(dayId) { mutableStateOf(false) }
+                var dayAppearanceExpanded by rememberSaveable(dayId) { mutableStateOf(false) }
                 var showCopyDayPicker by remember(dayId) { mutableStateOf(false) }
                 var showAiReviewSheet by remember(dayId) { mutableStateOf(false) }
                 var aiReviewText by remember(dayId) { mutableStateOf<String?>(null) }
@@ -403,10 +436,11 @@ fun PlanEditorScreen(
                             Button(onClick = {
                                 if (dayNameInput.isNotBlank()) vm.renameDay(activeDay.id, dayNameInput.trim())
                                 editingDayId = null
-                            }, colors = ButtonDefaults.buttonColors(containerColor = c.accent)) { Text("SAVE", color = c.textOnAccent) }
+                            }, colors = ButtonDefaults.buttonColors(containerColor = c.accent)) { Text("Save", color = c.textOnAccent) }
                         } else {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(activeDay.name, color = c.text, fontWeight = FontWeight.Bold, fontSize = IronLogType.section.fontSize.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Text(activeDay.name, color = c.text, fontWeight = FontWeight.Bold, fontSize = IronLogType.section.fontSize.sp,
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                                 Spacer(Modifier.width(appGapDp(4.dp)))
                                 Box {
                                     IconButton(onClick = { dayMenuExpanded = true }) {
@@ -414,6 +448,9 @@ fun PlanEditorScreen(
                                     }
                     IronLogDropdownMenu(dayMenuExpanded, onDismissRequest = { dayMenuExpanded = false }) {
                                         DropdownMenuItem(text = { Text("Rename Day", color = c.text) }, onClick = { dayMenuExpanded = false; dayNameInput = activeDay.name; editingDayId = activeDay.id })
+                                        DropdownMenuItem(text = { Text("Change day color", color = c.text) }, onClick = {
+                                            dayMenuExpanded = false; dayAppearanceExpanded = !dayAppearanceExpanded
+                                        })
                                         DropdownMenuItem(text = { Text("Copy Day to…", color = c.text) }, onClick = { dayMenuExpanded = false; showCopyDayPicker = true })
                                         DropdownMenuItem(text = { Text("Delete Day", color = c.danger) }, onClick = {
                                             dayMenuExpanded = false
@@ -429,14 +466,15 @@ fun PlanEditorScreen(
                                                     showAiReviewSheet = true
                                                 }
                                             )
-                                            DropdownMenuItem(
-                                                text = { Text("Generate Deload Day", color = c.accent) },
+                                        }
+                                        DropdownMenuItem(
+                                                text = { Text(if (deloadCreating) "Creating Deload Day…" else "Generate Deload Day", color = c.accent) },
+                                                enabled = !deloadCreating,
                                                 onClick = {
                                                     dayMenuExpanded = false
                                                     showDeloadConfirm = true
                                                 }
                                             )
-                                        }
                                     }
                                 }
                             }
@@ -481,18 +519,29 @@ fun PlanEditorScreen(
                                 onClick = { onStartWorkout(activeDay.id) },
                                 colors = ButtonDefaults.buttonColors(containerColor = c.accent),
                                 shape = RoundedCornerShape(IronLogRadius.full.dp)
-                            ) { Text("START", color = c.textOnAccent, fontWeight = FontWeight.Black) }
+                            ) { Text("START", color = c.textOnAccent, fontWeight = FontWeight.SemiBold) }
                         }
                     }
 
-                    Row(horizontalArrangement = appSpacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    InlineDisclosure(expanded = dayAppearanceExpanded) {
+                    FlowRow(Modifier.selectableGroup(), horizontalArrangement = appSpacedBy(8.dp), verticalArrangement = appSpacedBy(8.dp)) {
                         DAY_COLORS.forEach { hex ->
-                            val swatch = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(c.accent)
+                            val swatch = runCatching { Color(hex.toColorInt()) }.getOrDefault(c.accent)
                             val selected = activeDay.color.equals(hex, ignoreCase = true)
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
-                                    .clickable { vm.updateDayColor(activeDay.id, hex) },
+                                    .size(48.dp)
+                                    .selectable(selected = selected, role = Role.RadioButton,
+                                        onClick = { vm.updateDayColor(activeDay.id, hex) })
+                                    .semantics { contentDescription = "${when (hex) {
+                                        "#FF4500" -> "Forge orange"
+                                        "#0080FF" -> "Blue"
+                                        "#00C170" -> "Green"
+                                        "#A020F0" -> "Purple"
+                                        "#FFD700" -> "Gold"
+                                        "#FF6B35" -> "Coral"
+                                        else -> "Cyan"
+                                    }} day color" },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Box(
@@ -505,9 +554,20 @@ fun PlanEditorScreen(
                                             color = if (selected) c.text else c.cardBorder,
                                             shape = CircleShape,
                                         )
-                                )
+                                ) {
+                                    if (selected) Icon(Icons.Outlined.Check, contentDescription = null,
+                                        tint = if (swatch.luminance() > 0.5f) Color.Black else Color.White,
+                                        modifier = Modifier.size(18.dp).align(Alignment.Center))
+                                }
                             }
                         }
+                    }
+                    }
+                    OutlinedButton(onClick = { pickerDayId = activeDay.id }, enabled = !reordering,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Add exercise")
                     }
                 }
 
@@ -538,7 +598,7 @@ fun PlanEditorScreen(
                             verticalArrangement = appSpacedBy(12.dp),
                         ) {
                             Text(
-                                "CLOUD AI REVIEW",
+                                "Cloud AI review",
                                 color = c.accent,
                                 fontSize = IronLogType.eyebrow.fontSize.sp,
                                 fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
@@ -618,25 +678,31 @@ fun PlanEditorScreen(
                                     if (!deloadCreating) {
                                         deloadCreating = true
                                         scope.launch {
-                                            val newDayId = vm.addDayAndGetId(
-                                                planId = planId,
-                                                name   = "${activeDay.name} (Deload)",
-                                                color  = activeDay.color.ifBlank { "#555555" },
-                                            )
                                             try {
+                                                val newDayId = vm.addDayAndGetId(
+                                                    planId = planId,
+                                                    name   = "${activeDay.name} (Deload)",
+                                                    color  = activeDay.color.ifBlank { "#555555" },
+                                                )
                                                 activeDay.exercises.forEach { ex ->
                                                     if (ex.exerciseId.isBlank()) return@forEach
-                                                    vm.addExerciseToDay(
+                                                    vm.addExerciseToDayNow(
                                                         dayId      = newDayId,
                                                         exerciseId = ex.exerciseId,
                                                         meta       = PlanExerciseInput(
-                                                            sets        = maxOf(2, ex.sets / 2),
+                                                            sets        = maxOf(1, ex.sets / 2),
                                                             reps        = ex.reps,
                                                             restSeconds = ex.restSeconds,
-                                                            notes       = "Deload: use 60% of working weight",
+                                                            supersetGroup = ex.supersetGroup,
+                                                            isWarmup    = ex.isWarmup,
+                                                            notes       = listOf(ex.notes, "Deload: use 60% of working weight").filter { it.isNotBlank() }.joinToString(" · "),
                                                         ),
                                                     )
                                                 }
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (_: Exception) {
+                                                editorActionError = "Could not finish the deload day. Check the created day before generating another."
                                             } finally {
                                                 deloadCreating = false
                                             }
@@ -666,7 +732,7 @@ fun PlanEditorScreen(
                         verticalArrangement = appSpacedBy(8.dp)
                     ) {
                         Text("No exercises yet", color = c.text, fontWeight = FontWeight.Bold, fontSize = IronLogType.section.fontSize.sp)
-                        Text("Search the library below to start building your routine.", color = c.muted, fontSize = IronLogType.body.fontSize.sp)
+                        Text("Tap Add exercise to start building your routine.", color = c.muted, fontSize = IronLogType.body.fontSize.sp)
                     }
                 }
             }
@@ -700,105 +766,36 @@ fun PlanEditorScreen(
                                 scope.launch { moveExercise(ex.id, next.id) }
                             }
                         },
-                        dragModifier = Modifier.draggableHandle()
+                        modifier = Modifier.draggableHandle()
                     )
                 }
             }
 
-            item {
-                Spacer(Modifier.height(appGapDp(8.dp)))
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = c.card),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, c.cardBorder),
-                ) {
-                    Column {
-                        // Search row
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = appSpacedBy(8.dp),
-                        ) {
-                            Icon(Icons.Outlined.Search, contentDescription = null, tint = c.muted, modifier = Modifier.size(15.dp))
-                            BasicTextField(
-                                value = libSearch,
-                                onValueChange = { libSearch = it },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                textStyle = typographyTextStyle(TextStyle(color = c.text, fontSize = IronLogType.body.fontSize.sp)),
-                                cursorBrush = SolidColor(c.accent),
-                                decorationBox = { inner ->
-                                    if (libSearch.isEmpty()) Text("Search exercises…", color = c.faint, fontSize = IronLogType.body.fontSize.sp)
-                                    inner()
-                                },
-                            )
-                            if (libSearch.isNotEmpty()) {
-                                Text("✕", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, modifier = Modifier.clickable { libSearch = "" }.padding(8.dp))
-                            }
-                            Text("ADD EXERCISE", color = c.accent, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-                        }
-                        HorizontalDivider(color = c.cardBorder)
-                        // Filter chips
-                        LazyRow(
-                            modifier = Modifier.fillMaxWidth().appPadding(vertical = 7.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp),
-                            horizontalArrangement = appSpacedBy(6.dp),
-                        ) {
-                            item {
-                                val isAll = libMuscle == null
-                                Box(
-                                    Modifier
-                                        .background(if (isAll) c.accent.copy(alpha = 0.18f) else c.surface, RoundedCornerShape(IronLogRadius.full.dp))
-                                        .border(1.dp, if (isAll) c.accent else c.cardBorder, RoundedCornerShape(IronLogRadius.full.dp))
-                                        .clickable { libMuscle = null }
-                                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                                ) { Text("All", color = if (isAll) c.accent else c.muted, fontSize = IronLogType.meta.fontSize.sp, fontWeight = if (isAll) FontWeight.Bold else FontWeight.Normal) }
-                            }
-                            items(libMuscles, key = { it }) { m ->
-                                val isActive = libMuscle == m
-                                Box(
-                                    Modifier
-                                        .background(if (isActive) c.accent.copy(alpha = 0.18f) else c.surface, RoundedCornerShape(IronLogRadius.full.dp))
-                                        .border(1.dp, if (isActive) c.accent else c.cardBorder, RoundedCornerShape(IronLogRadius.full.dp))
-                                        .clickable { libMuscle = if (isActive) null else m }
-                                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                                ) { Text(m, color = if (isActive) c.accent else c.muted, fontSize = IronLogType.meta.fontSize.sp, fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal) }
-                            }
-                        }
-                        HorizontalDivider(color = c.cardBorder)
-                        // Compact exercise rows
-                        val displayExercises = filteredExercises.take(60)
-                        if (displayExercises.isEmpty()) {
-                            Box(Modifier.fillMaxWidth().appPadding(16.dp), contentAlignment = Alignment.Center) {
-                                Text("No exercises found", color = c.muted, fontSize = IronLogType.body.fontSize.sp)
-                            }
-                        } else {
-                            displayExercises.forEachIndexed { idx, ex ->
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .clickable {
-                                            vm.addExerciseToDay(
-                                                activeDay.id,
-                                                ex.id,
-                                                PlanExerciseInput(exerciseId = ex.id, sets = 3, reps = if (inferTrackingType(ex) == "weight_reps") "10" else "60", restSeconds = 90),
-                                            )
-                                        }
-                                        .appPadding(horizontal = 12.dp, vertical = 9.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(ex.name, color = c.text, fontSize = IronLogType.body.fontSize.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Spacer(Modifier.width(appGapDp(8.dp)))
-                                    Text(getExerciseFilterSummary(ex), color = c.muted, fontSize = IronLogType.meta.fontSize.sp, maxLines = 1)
-                                }
-                                if (idx < displayExercises.lastIndex) {
-                                    HorizontalDivider(color = c.cardBorder.copy(alpha = 0.45f), modifier = Modifier.padding(horizontal = 12.dp))
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(appGapDp(4.dp)))
-                    }
-                }
-            }
+        }
+    }
+
+    pickerDayId?.let { selectedDayId ->
+        val selectedDay = plan.days.firstOrNull { it.id == selectedDayId }
+        if (selectedDay != null) {
+            PlanExercisePickerSheet(
+                dayName = selectedDay.name,
+                exercises = allExercises,
+                exerciseRepo = exerciseRepo,
+                onRefreshCatalog = {
+                    allExercises = withContext(Dispatchers.IO) { exerciseRepo.getExercisesSnapshot() }
+                    editorActionError = null
+                },
+                onAdd = { exercise ->
+                    vm.addExerciseToDayNow(
+                        selectedDayId,
+                        exercise.id,
+                        PlanExerciseInput(exerciseId = exercise.id, sets = 3,
+                            reps = if (inferTrackingType(exercise) == "weight_reps") "10" else "60",
+                            restSeconds = 90),
+                    )
+                },
+                onDismiss = { pickerDayId = null },
+            )
         }
     }
 
@@ -834,6 +831,7 @@ fun PlanEditorScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlanExerciseRow(
     ex: UiPlanExercise,
@@ -853,16 +851,18 @@ private fun PlanExerciseRow(
     isReordering: Boolean,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
-    dragModifier: Modifier = Modifier
+    modifier: Modifier = Modifier
 ) {
     val c = useTheme()
     val scope = rememberCoroutineScope()
     val settingsRepo = remember { SettingsRepository() }
     var setsInput by remember(ex.id, ex.sets) { mutableStateOf(ex.sets.toString()) }
     var repsInput by remember(ex.id, ex.reps) { mutableStateOf(ex.reps) }
+    val repsInputError = planTargetInputError(repsInput, ex.trackingType)
     var restInput by remember(ex.id, ex.restSeconds) { mutableStateOf(ex.restSeconds.toString()) }
     var notesInput by remember(ex.id, ex.notes) { mutableStateOf(ex.notes) }
-    var notesExpanded by remember { mutableStateOf(ex.notes.isNotBlank()) }
+    var notesExpanded by rememberSaveable(ex.id) { mutableStateOf(false) }
+    var advancedExpanded by rememberSaveable(ex.id) { mutableStateOf(false) }
     var alternativesExpanded by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     // Per-exercise progression override (empty string = use plan default)
@@ -880,7 +880,8 @@ private fun PlanExerciseRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Row(horizontalArrangement = appSpacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("${index + 1}. ${ex.name}", color = c.text, fontWeight = FontWeight.Bold, fontSize = IronLogType.body.fontSize.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${index + 1}. ${ex.name}", color = c.text, fontWeight = FontWeight.Bold, fontSize = IronLogType.body.fontSize.sp,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                         if (ex.supersetGroup.isNotBlank()) {
                             Box(
                                 Modifier
@@ -907,62 +908,79 @@ private fun PlanExerciseRow(
                         DropdownMenuItem(text = { Text("Remove", color = c.danger) }, onClick = { showMenu = false; onRemove() })
                     }
                 }
-                Box(dragModifier.size(48.dp), contentAlignment = Alignment.Center) {
+                Box(modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     Icon(Icons.Outlined.Menu, contentDescription = "Drag to reorder ${ex.name}", tint = c.faint, modifier = Modifier.size(22.dp))
                 }
             }
 
-            Row(horizontalArrangement = appSpacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = setsInput,
-                    onValueChange = { setsInput = it; it.toIntOrNull()?.takeIf { v -> v > 0 }?.let(onSetsChange) },
-                    label = { Text("Sets", fontSize = IronLogType.meta.fontSize.sp) },
-                            textStyle = typographyTextStyle(TextStyle(fontSize = IronLogType.body.fontSize.sp, color = c.text)),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = repsInput,
-                    onValueChange = { repsInput = it; if (it.isNotBlank()) onRepsChange(it) },
-                    label = { Text("Reps", fontSize = IronLogType.meta.fontSize.sp) },
-                            textStyle = typographyTextStyle(TextStyle(fontSize = IronLogType.body.fontSize.sp, color = c.text)),
-                    modifier = Modifier.weight(1.2f),
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = restInput,
-                    onValueChange = { restInput = it; it.toIntOrNull()?.takeIf { v -> v >= 0 }?.let(onRestChange) },
-                    label = { Text("Rest s", fontSize = IronLogType.meta.fontSize.sp) },
-                            textStyle = typographyTextStyle(TextStyle(fontSize = IronLogType.body.fontSize.sp, color = c.text)),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                )
+            PlanTargetFields(
+                sets = { fieldModifier ->
+                    OutlinedTextField(
+                        value = setsInput,
+                        onValueChange = { setsInput = it; it.toIntOrNull()?.takeIf { v -> v > 0 }?.let(onSetsChange) },
+                        label = { Text("Sets", fontSize = IronLogType.meta.fontSize.sp) },
+                        textStyle = typographyTextStyle(TextStyle(fontSize = IronLogType.body.fontSize.sp, color = c.text)),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = fieldModifier,
+                        singleLine = true,
+                    )
+                },
+                reps = { fieldModifier ->
+                    OutlinedTextField(
+                        value = repsInput,
+                        onValueChange = {
+                            repsInput = it
+                            if (planTargetInputError(it, ex.trackingType) == null) onRepsChange(it)
+                        },
+                        label = { Text(if (ex.trackingType.startsWith("duration")) "Seconds" else "Reps / range", fontSize = IronLogType.meta.fontSize.sp) },
+                        textStyle = typographyTextStyle(TextStyle(fontSize = IronLogType.body.fontSize.sp, color = c.text)),
+                        modifier = fieldModifier,
+                        isError = repsInputError != null,
+                        singleLine = true,
+                    )
+                },
+                rest = { fieldModifier ->
+                    OutlinedTextField(
+                        value = restInput,
+                        onValueChange = { restInput = it; it.toIntOrNull()?.takeIf { v -> v >= 0 }?.let(onRestChange) },
+                        label = { Text("Rest s", fontSize = IronLogType.meta.fontSize.sp) },
+                        textStyle = typographyTextStyle(TextStyle(fontSize = IronLogType.body.fontSize.sp, color = c.text)),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = fieldModifier,
+                        singleLine = true,
+                    )
+                },
+            )
+
+            repsInputError?.let { error ->
+                Text(error, color = c.danger, fontSize = IronLogType.meta.fontSize.sp,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
 
-            Row(horizontalArrangement = appSpacedBy(12.dp), modifier = Modifier.appPadding(top = 4.dp)) {
+            TextButton(onClick = { advancedExpanded = !advancedExpanded },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .semantics { stateDescription = if (advancedExpanded) "Expanded" else "Collapsed" },
+                contentPadding = PaddingValues(0.dp)) {
+                Text(if (progressionOverride.isBlank()) "Supersets & progression" else "Supersets & progression · Custom",
+                    color = c.subtext, modifier = Modifier.weight(1f))
+                Icon(if (advancedExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null, tint = c.muted)
+            }
+            InlineDisclosure(expanded = advancedExpanded) {
+            Column(verticalArrangement = appSpacedBy(8.dp)) {
+            Text("Superset group", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
+            FlowRow(horizontalArrangement = appSpacedBy(8.dp), verticalArrangement = appSpacedBy(8.dp)) {
                 listOf(null, "A", "B", "C").forEach { group ->
-                    Text(
-                        group ?: "NO SS",
-                        color = if ((ex.supersetGroup.ifBlank { null }) == group) c.accent else c.text,
-                        fontSize = IronLogType.meta.fontSize.sp,
-                        modifier = Modifier.clickable { onSuperset(group) }.padding(vertical = 10.dp, horizontal = 4.dp),
-                    )
+                    FilterChip(selected = (ex.supersetGroup.ifBlank { null }) == group,
+                        onClick = { onSuperset(group) }, label = { Text(group ?: "None") },
+                        modifier = Modifier.heightIn(min = 48.dp))
                 }
             }
 
             // Per-exercise progression model override
-            Row(
-                horizontalArrangement = appSpacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .appPadding(top = 2.dp),
-            ) {
-                Text("Prog:", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
-                listOf("" to "Plan", "double_progression" to "2x", "linear" to "Lin", "percent_1rm" to "%1RM", "rpe_rir" to "RPE").forEach { (id, label) ->
+            Text("Progression", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
+            FlowRow(horizontalArrangement = appSpacedBy(8.dp), verticalArrangement = appSpacedBy(8.dp)) {
+                listOf("" to "Use plan", "double_progression" to "Double", "linear" to "Linear", "percent_1rm" to "%1RM", "rpe_rir" to "RPE/RIR").forEach { (id, label) ->
                     val isActive = progressionOverride == id
                     Box(
                         Modifier
@@ -985,6 +1003,8 @@ private fun PlanExerciseRow(
                     }
                 }
             }
+            }
+            }
 
             if (showNotes) {
                 if (notesExpanded) {
@@ -993,15 +1013,18 @@ private fun PlanExerciseRow(
                         onValueChange = { notesInput = it; onNotesChange(it) },
                         label = { Text("Note") },
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        maxLines = 2,
+                        minLines = 2, maxLines = 5,
                     )
+                    TextButton(onClick = { notesExpanded = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Done editing note") }
                 } else {
-                    Text(
-                        if (notesInput.isBlank()) "+ Add note" else "📝 $notesInput",
-                        color = c.muted,
-                        fontSize = IronLogType.meta.fontSize.sp,
-                        modifier = Modifier.clickable { notesExpanded = true }.padding(top = 4.dp, bottom = 10.dp),
-                    )
+                    TextButton(onClick = { notesExpanded = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        contentPadding = PaddingValues(0.dp)) {
+                        Icon(Icons.Outlined.NoteAlt, contentDescription = null, tint = c.muted, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (notesInput.isBlank()) "Add note" else notesInput, color = c.subtext,
+                            fontSize = IronLogType.meta.fontSize.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f))
+                    }
                 }
             }
 

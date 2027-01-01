@@ -48,6 +48,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -64,7 +65,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ironlog.app.domain.intelligence.FINE_MUSCLE_ABBREV
 import com.ironlog.app.domain.intelligence.FINE_MUSCLE_DISPLAY
-import com.ironlog.app.domain.intelligence.TrainingIntelligenceEngine
 import com.ironlog.app.domain.intelligence.computeGranularVolume
 import com.ironlog.app.domain.intelligence.foldGranularToRadar
 import com.ironlog.app.services.ShareService
@@ -113,33 +113,15 @@ fun VolumeAnalyticsScreen(
     val activePlan = appState.plans.firstOrNull { it.isActive }
     val weightUnit = appState.settings.weightUnit
 
-    // ── Filtering ──────────────────────────────────────────────────────────
-    val filtered = remember(state.history, activeTab) {
-        when (activeTab) {
-            MuscleTab.WEEK -> {
-                val startOfWeek = LocalDate.now().with(
-                    WeekFields.ISO.dayOfWeek(), 1L
-                )
-                state.history.filter {
-                    val d = parseHistoryInstant(it.date)?.atZone(ZoneId.systemDefault())?.toLocalDate() ?: return@filter false
-                    !d.isBefore(startOfWeek)
-                }
-            }
-            MuscleTab.DAYS7 -> state.history.filter { ageDays(it.date) <= 7 }
-            // GAP-04: PROGRAM uses active-plan block duration (weeks × days), falling back to 42 days
-            MuscleTab.PROGRAM -> {
-                val planDays = (activePlan?.days?.size ?: 0)
-                    .let { if (it >= 3) it * 6 else 42 } // e.g. 4-day plan → 4×6=24 days ≈ 4 weeks
-                    .coerceAtLeast(28)
-                state.history.filter { ageDays(it.date) <= planDays }
-            }
-            MuscleTab.DAYS30 -> state.history.filter { ageDays(it.date) <= 30 }
-        }
+    // One local-day window drives every card and its immediately preceding comparison.
+    val nowEpochMs by com.ironlog.app.ui.state.rememberPresentationTime()
+    val rangeDays = if (activeTab == MuscleTab.PROGRAM) programAnalyticsDays(activePlan?.days?.size ?: 0)
+        else activeTab.days
+    val windows = remember(state.history, activeTab, rangeDays, nowEpochMs) {
+        analyticsWindows(state.history, rangeDays, activeTab == MuscleTab.WEEK, Instant.ofEpochMilli(nowEpochMs))
     }
-    val rangeDays = activeTab.days
-    val previousFiltered = remember(state.history, rangeDays) {
-        state.history.filter { d -> ageDays(d.date) in (rangeDays + 1).toLong()..(rangeDays * 2L) }
-    }
+    val filtered = windows.first
+    val previousFiltered = windows.second
 
     // ── Aggregations ───────────────────────────────────────────────────────
     val granularMuscles = remember(filtered) { computeGranularVolume(filtered) }
@@ -148,22 +130,13 @@ fun VolumeAnalyticsScreen(
     val previousGranularMuscles = remember(previousFiltered) { computeGranularVolume(previousFiltered) }
     val previousVolumeByMuscle = remember(previousGranularMuscles) { foldGranularToRadar(previousGranularMuscles, MUSCLE_AXES) }
     val weeklyVolume = remember(filtered) { computeWeeklyVolume(filtered) }
-    val snapshot = remember(filtered, state.prResetAtEpochMs) {
-        TrainingIntelligenceEngine.build(
-            history = filtered,
-            prCount = 0,
-            prResetAt = state.prResetAtEpochMs?.let(Instant::ofEpochMilli),
-        )
-    }
-
-    val currentTotalSets = volumeByMuscle.values.sum()
-    val weeksInRange = (rangeDays / 7f).coerceAtLeast(1f)
+    val actualWorkingSets = remember(filtered) { actualWorkingSetCount(filtered) }
+    val currentTotalSets = actualWorkingSets
+    val elapsedDays = if (activeTab == MuscleTab.WEEK) LocalDate.now().dayOfWeek.value else rangeDays
+    val weeksInRange = (elapsedDays / 7f).coerceAtLeast(1f / 7f)
 
     val musclesHit = granularMuscles.size
     val totalVolumeKg = filtered.sumOf { it.volume }
-    val actualWorkingSets = remember(filtered) {
-        filtered.sumOf { session -> session.exercises.sumOf { ex -> ex.sets.count { it.type != "warmup" } } }
-    }
     val previousTotalKg = remember(previousFiltered) { previousFiltered.sumOf { it.volume } }
     val deltaKg = totalVolumeKg - previousTotalKg
     val deltaPctKg = if (previousTotalKg <= 0.0) null else (deltaKg * 100.0 / previousTotalKg)
@@ -177,32 +150,19 @@ fun VolumeAnalyticsScreen(
     val pushSets = (volumeByMuscle["Chest"] ?: 0) + (volumeByMuscle["Shoulders"] ?: 0)
     val pullSets = volumeByMuscle["Back"] ?: 0
     val legsSets = volumeByMuscle["Legs"] ?: 0
-    val pplTotal = (pushSets + pullSets + legsSets).coerceAtLeast(1)
-    val pushPct = (pushSets * 100f / pplTotal).toInt()
-    val pullPct = (pullSets * 100f / pplTotal).toInt()
-    val legsPct = 100 - pushPct - pullPct
+    val (pushPct, pullPct, legsPct) = analyticsBalance(pushSets, pullSets, legsSets)
     val pushWeekly = pushSets / weeksInRange
     val pullWeekly = pullSets / weeksInRange
     val legsWeekly = legsSets / weeksInRange
 
     // Next week actions
-    val actions = remember(pushPct, pullPct, legsPct, pushWeekly, pullWeekly, legsWeekly) {
-        buildNextWeekActions(pushPct, pullPct, legsPct, pushWeekly, pullWeekly, legsWeekly)
+    val actions = remember(actualWorkingSets, pushPct, pullPct, legsPct, pushWeekly, pullWeekly, legsWeekly) {
+        if (actualWorkingSets == 0) listOf("Log working sets to see distribution guidance.") else buildNextWeekActions(pushPct, pullPct, legsPct, pushWeekly, pullWeekly, legsWeekly)
     }
 
     // Session counts
     val sessionCount = filtered.size
     val prevSessionCount = previousFiltered.size
-
-    // Share text
-    val shareText = buildString {
-        appendLine("IronLog Volume Analytics")
-        appendLine("Range: ${activeTab.label}")
-        appendLine("Total working sets: $currentTotalSets")
-        appendLine("Muscles hit: $musclesHit")
-        volumeByMuscle.forEach { (k, v) -> appendLine("$k: $v sets") }
-        appendLine("Push: ${String.format(Locale.US, "%.1f", pushWeekly)}/wk  Pull: ${String.format(Locale.US, "%.1f", pullWeekly)}/wk  Legs: ${String.format(Locale.US, "%.1f", legsWeekly)}/wk")
-    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding(),
@@ -217,17 +177,23 @@ fun VolumeAnalyticsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = appSpacedBy(8.dp)) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+                // CLAUDE-PHONE-006: the OUTER leading group takes the remaining width, so the trailing Share
+                // action always keeps its 48 dp slot; the title Column then ellipsizes inside that group.
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = appSpacedBy(8.dp),
+                ) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                         Icon(
                             Icons.AutoMirrored.Outlined.ArrowBack, "Back",
                             tint = c.accent,
                             modifier = Modifier.size(24.dp),
                         )
                     }
-                    Column {
+                    Column(Modifier.weight(1f)) {
                         Text(
-                            "MUSCLE ANALYTICS",
+                            "Muscle analytics",
                             color = c.text,
                             fontSize = IronLogType.section.fontSize.sp,
                             fontWeight = FontWeight(IronLogType.section.fontWeight),
@@ -235,7 +201,7 @@ fun VolumeAnalyticsScreen(
                         )
                         if (activePlan != null) {
                             Text(
-                                "${activePlan.name} / ${if (activeTab == MuscleTab.PROGRAM) "program view" else "${activeTab.label} view"}",
+                                "${activePlan.name} / ${if (activeTab == MuscleTab.PROGRAM) "${rangeDays}-day lookback" else "${activeTab.label} view"}",
                                 color = c.accent,
                                 fontSize = IronLogType.meta.fontSize.sp,
                                 maxLines = 1,
@@ -256,7 +222,7 @@ fun VolumeAnalyticsScreen(
                         ),
                         footnote = "Push $pushPct% · Pull $pullPct% · Legs $legsPct%",
                     )
-                }) {
+                }, modifier = Modifier.testTag("volume-share")) {
                     Icon(Icons.Outlined.Share, "Share", tint = c.muted)
                 }
             }
@@ -312,7 +278,7 @@ fun VolumeAnalyticsScreen(
                         letterSpacing = IronLogType.title.letterSpacing.sp,
                     )
                     Text(
-                        "VOLUME ANALYTICS",
+                        "Volume analytics",
                         color = c.muted,
                         fontSize = IronLogType.eyebrow.fontSize.sp,
                         fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
@@ -320,7 +286,7 @@ fun VolumeAnalyticsScreen(
                     )
                     if (activePlan != null) {
                         Text(
-                            "${activePlan.name} / ${if (activeTab == MuscleTab.PROGRAM) "program view" else "${activeTab.label} view"}",
+                            "${activePlan.name} / ${if (activeTab == MuscleTab.PROGRAM) "${rangeDays}-day lookback" else "${activeTab.label} view"}",
                             color = c.subtext,
                             fontSize = IronLogType.meta.fontSize.sp,
                         )
@@ -378,7 +344,7 @@ fun VolumeAnalyticsScreen(
         item {
             Column(verticalArrangement = appSpacedBy(10.dp)) {
                 Text(
-                    "PERFORMANCE SIGNALS",
+                    "Performance signals",
                     color = c.muted,
                     fontSize = IronLogType.eyebrow.fontSize.sp,
                     fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
@@ -440,7 +406,7 @@ fun VolumeAnalyticsScreen(
                     }
                 }
                 Text(
-                    "Radar is summary only. Use bars and trend signals for precision.",
+                    "Radar and muscle bars show weighted set exposure; working sets count performed sets once.",
                     color = c.muted,
                     fontSize = IronLogType.meta.fontSize.sp,
                 )
@@ -458,10 +424,10 @@ fun VolumeAnalyticsScreen(
 
         // ── 6. Volume Trend (Weeks) ────────────────────────────────────────
         item {
-            AnalyticsCard("VOLUME TREND (WEEKS)") {
+            AnalyticsCard("WORKING SETS BY ACTIVE WEEK") {
                 WeeklyLineChart(weeklyVolume)
                 Text(
-                    "Use this with imbalance insights to decide what to increase, hold, or reduce next week.",
+                    "Latest 12 active weeks in this window; dates use ISO weeks. Gaps with no training are omitted.",
                     color = c.muted,
                     fontSize = IronLogType.meta.fontSize.sp,
                 )
@@ -607,7 +573,7 @@ fun VolumeAnalyticsScreen(
         // ── 11. Muscle Breakdown header ────────────────────────────────────
         item {
             Text(
-                "MUSCLE BREAKDOWN",
+                "Muscle breakdown",
                 color = c.muted,
                 fontSize = IronLogType.eyebrow.fontSize.sp,
                 fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
@@ -693,40 +659,7 @@ fun VolumeAnalyticsScreen(
         val displayName = FINE_MUSCLE_DISPLAY[targetMuscle] ?: targetMuscle
 
         // Compute exercises targeting this muscle, aggregated over current window
-        val drillExercises = remember(filtered, targetMuscle) {
-            val accumulator = mutableMapOf<String, Triple<String, Int, Double>>() // exerciseId -> (name, sets, volume)
-            filtered.forEach { session ->
-                session.exercises.forEach { ex ->
-                    val targets = when {
-                        ex.primaryMuscles.isNotEmpty() -> ex.primaryMuscles
-                        ex.primaryMuscle != null -> listOf(ex.primaryMuscle)
-                        else -> emptyList()
-                    }
-                    // Match by direct muscle name (camelCase key) or by lowercased display name
-                    val displayLower = FINE_MUSCLE_DISPLAY[targetMuscle]?.lowercase() ?: targetMuscle.lowercase()
-                    val matches = targets.any { m ->
-                        m.equals(targetMuscle, ignoreCase = true) ||
-                        m.replace(" ", "").equals(targetMuscle, ignoreCase = true) ||
-                        m.lowercase() == displayLower
-                    }
-                    if (matches) {
-                        val workingSets = ex.sets.count { it.type != "warmup" }
-                        val vol = ex.sets.filter { it.type != "warmup" }.sumOf { it.weight * it.reps }
-                        val existing = accumulator[ex.exerciseId.ifBlank { ex.name }]
-                        if (existing != null) {
-                            accumulator[ex.exerciseId.ifBlank { ex.name }] = Triple(
-                                existing.first,
-                                existing.second + workingSets,
-                                existing.third + vol,
-                            )
-                        } else {
-                            accumulator[ex.exerciseId.ifBlank { ex.name }] = Triple(ex.name, workingSets, vol)
-                        }
-                    }
-                }
-            }
-            accumulator.values.sortedByDescending { it.second }
-        }
+        val drillExercises = remember(filtered, targetMuscle) { muscleDrillExercises(filtered, targetMuscle) }
 
         ModalBottomSheet(
             onDismissRequest = { drillMuscle = null },
@@ -809,10 +742,7 @@ fun VolumeAnalyticsScreen(
                                 fontWeight = FontWeight(700),
                                 modifier = Modifier.width(36.dp),
                             )
-                            val formattedVol = if (volume >= 1000.0)
-                                "${String.format(Locale.US, "%.1f", volume / 1000.0)}k"
-                            else
-                                String.format(Locale.US, "%.0f", volume)
+                            val formattedVol = com.ironlog.app.util.formatVolumeFromKg(volume, weightUnit)
                             Text(
                                 formattedVol,
                                 color = c.subtext,
@@ -952,9 +882,9 @@ private fun BalanceBar(pushPct: Int, pullPct: Int, legsPct: Int) {
         modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(99.dp)).background(c.faint),
     ) {
         Row(modifier = Modifier.fillMaxSize()) {
-            Box(Modifier.weight(pushPct.coerceAtLeast(1).toFloat()).fillMaxSize().background(c.chartPrimary))
-            Box(Modifier.weight(pullPct.coerceAtLeast(1).toFloat()).fillMaxSize().background(c.chartSecondary))
-            Box(Modifier.weight(legsPct.coerceAtLeast(1).toFloat()).fillMaxSize().background(c.accent))
+            if (pushPct > 0) Box(Modifier.weight(pushPct.toFloat()).fillMaxSize().background(c.chartPrimary))
+            if (pullPct > 0) Box(Modifier.weight(pullPct.toFloat()).fillMaxSize().background(c.chartSecondary))
+            if (legsPct > 0) Box(Modifier.weight(legsPct.toFloat()).fillMaxSize().background(c.accent))
         }
     }
 }
@@ -964,8 +894,8 @@ private fun BalanceBar(pushPct: Int, pullPct: Int, legsPct: Int) {
 @Composable
 private fun RadarChart(data: Map<String, Int>, previousData: Map<String, Int>? = null) {
     val c = useTheme()
-    val hasData = data.values.any { it > 0 }
-    val maxVal = (((data.values.maxOrNull() ?: 0) + (previousData?.values?.maxOrNull() ?: 0)).coerceAtLeast(1))
+    val hasData = data.values.any { it > 0 } || previousData?.values?.any { it > 0 } == true
+    val maxVal = maxOf(data.values.maxOrNull() ?: 0, previousData?.values?.maxOrNull() ?: 0).coerceAtLeast(1)
 
     if (!hasData) {
         Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
@@ -1076,7 +1006,8 @@ private fun RadarChart(data: Map<String, Int>, previousData: Map<String, Int>? =
 // ── Weekly Line Chart ─────────────────────────────────────────────────────────
 
 @Composable
-private fun WeeklyLineChart(points: List<Int>) {
+private fun WeeklyLineChart(weeks: List<Pair<String, Int>>) {
+    val points = weeks.map { it.second }
     val c = useTheme()
     if (points.isEmpty()) {
         Text("No weekly data yet", color = c.muted, fontSize = IronLogType.body.fontSize.sp)
@@ -1117,6 +1048,12 @@ private fun WeeklyLineChart(points: List<Int>) {
             offsets.forEach { drawCircle(c.accent, 3.5f, it) }
         }
     }
+    Row(Modifier.fillMaxWidth().padding(start = 50.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+        listOf(0, weeks.size / 2, weeks.lastIndex).distinct().forEach { index ->
+            Text(weeks[index].first, color = c.muted, fontSize = IronLogType.micro.fontSize.sp)
+        }
+    }
+
 }
 
 // ── Private helpers ───────────────────────────────────────────────────────────
@@ -1150,20 +1087,15 @@ private fun catmullRomPath(pts: List<Offset>): Path {
     return p
 }
 
-private fun ageDays(iso: String): Long {
-    val t = parseHistoryInstant(iso)?.atZone(ZoneId.systemDefault())?.toLocalDate() ?: return Long.MAX_VALUE
-    return java.time.temporal.ChronoUnit.DAYS.between(t, LocalDate.now())
-}
-
-private fun computeWeeklyVolume(history: List<HistoryEntry>): List<Int> {
+private fun computeWeeklyVolume(history: List<HistoryEntry>): List<Pair<String, Int>> {
     val byWeek = linkedMapOf<String, Int>()
     history.forEach { h ->
         val d = parseHistoryInstant(h.date)?.atZone(ZoneId.systemDefault())?.toLocalDate() ?: return@forEach
         val wf = WeekFields.ISO
-        val key = "${d.get(wf.weekBasedYear())}-${d.get(wf.weekOfWeekBasedYear()).toString().padStart(2, '0')}"
-        byWeek[key] = (byWeek[key] ?: 0) + h.exercises.sumOf { ex -> ex.sets.count { s -> s.type != "warmup" } }
+        val key = "${d.get(wf.weekBasedYear())}-W${d.get(wf.weekOfWeekBasedYear()).toString().padStart(2, '0')}"
+        byWeek[key] = (byWeek[key] ?: 0) + h.exercises.sumOf { ex -> ex.sets.count { com.ironlog.app.domain.training.TrainingSetPolicy.isValidWorkingSet(ex, it) } }
     }
-    return byWeek.entries.sortedBy { it.key }.takeLast(12).map { it.value }
+    return byWeek.entries.sortedBy { it.key }.takeLast(12).map { it.key to it.value }
 }
 
 private fun buildNextWeekActions(

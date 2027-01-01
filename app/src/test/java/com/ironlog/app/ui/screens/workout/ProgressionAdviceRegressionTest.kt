@@ -36,8 +36,10 @@ class ProgressionAdviceRegressionTest {
     @Test fun `timed exercise does not get a rep prescription`() {
         assertNull(buildProgressionSuggestion(GhostData(listOf(GhostSet(0.0, 30.0))), "kg", "duration", 3, 30))
     }
-    @Test fun `missing effort and mixed loads require review`() {
-        assertTrue(buildProgressionSuggestion(GhostData(List(3) { GhostSet(50.0, 8.0) }), "kg", "weight_reps", 3, 8).orEmpty().startsWith("Repeat"))
+    @Test fun `double progression allows missing effort with caveat while mixed loads require review`() {
+        val unrecorded = buildProgressionSuggestion(GhostData(List(3) { GhostSet(50.0, 8.0) }), "kg", "weight_reps", 3, 8).orEmpty()
+        assertTrue(unrecorded.startsWith("Next option"))
+        assertTrue(unrecorded.contains("not recorded"))
         val mixed = GhostData(listOf(GhostSet(50.0, 8.0, rpe = 7.0), GhostSet(40.0, 8.0, rpe = 7.0)))
         assertTrue(buildProgressionSuggestion(mixed, "kg", "weight_reps", 2, 8).orEmpty().startsWith("Repeat"))
     }

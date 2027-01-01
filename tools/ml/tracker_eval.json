@@ -1,0 +1,42 @@
+{
+ "tuning_series": 49780,
+ "test_series": 49478,
+ "best_config": {
+  "level_walk_sd": 0.06,
+  "offset_sd": 0.0,
+  "tau_years": 0.5,
+  "obs_sd": 0.02
+ },
+ "test": {
+  "flat (last meet)": {
+   "MAE_log": 0.05418,
+   "RMSE_log": 0.07916,
+   "bias": 0.01451
+  },
+  "prior only from last meet": {
+   "MAE_log": 0.0539,
+   "RMSE_log": 0.07982,
+   "bias": -0.01147
+  },
+  "mean of last 3 + prior": {
+   "MAE_log": 0.06528,
+   "RMSE_log": 0.09665,
+   "bias": -0.00685
+  },
+  "last-two slope": {
+   "MAE_log": 0.12648,
+   "RMSE_log": 0.33165,
+   "bias": -0.02742
+  },
+  "kalman (tuned, with prior)": {
+   "MAE_log": 0.05314,
+   "RMSE_log": 0.07901,
+   "bias": -0.00964
+  },
+  "kalman (tuned, no prior)": {
+   "MAE_log": 0.05563,
+   "RMSE_log": 0.07993,
+   "bias": 0.01994
+  }
+ }
+}

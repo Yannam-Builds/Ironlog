@@ -10,15 +10,19 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import com.ironlog.app.ui.theme.IronLogThemeTokens
 import com.ironlog.app.ui.theme.IronLogThemes
+import com.ironlog.app.ui.theme.ThemeSelection
+import com.ironlog.app.ui.theme.ThemeSurface
+import com.ironlog.app.ui.theme.applyThemeSurface
 
 /** Translation of ThemeContext.js. Monet wallpaper epoch should be triggered by platform integration. */
-val LocalIronLogTheme = staticCompositionLocalOf<IronLogThemeTokens> { IronLogThemes.ObsidianSilver }
+val LocalIronLogTheme = staticCompositionLocalOf { IronLogThemes.byName(IronLogThemes.DEFAULT_THEME) }
 
 @Composable
 fun ThemeProvider(themeName: String = IronLogThemes.DEFAULT_THEME, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val darkTheme = isSystemInDarkTheme()
-    val resolved = if (themeName == "monet" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    val selection = ThemeSelection.fromStored(themeName)
+    val darkTheme = selection.surface?.let { it != ThemeSurface.LIGHT } ?: isSystemInDarkTheme()
+    val resolved = if (selection.accentId == "monet" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val cs = if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         IronLogThemeTokens(
             name = "MONET_DYNAMIC",
@@ -46,7 +50,7 @@ fun ThemeProvider(themeName: String = IronLogThemes.DEFAULT_THEME, content: @Com
             chartPrimary = cs.primary,
             chartSecondary = cs.secondary,
             chartTertiary = cs.tertiary,
-        )
+        ).let { palette -> selection.surface?.let { applyThemeSurface(palette, it) } ?: palette }
     } else {
         IronLogThemes.byName(themeName)
     }

@@ -1,5 +1,6 @@
 package com.ironlog.app.qa
 
+import androidx.core.content.edit
 import android.content.Context
 import com.ironlog.app.data.objectbox.ExerciseEntity
 import com.ironlog.app.data.objectbox.ObjectBox
@@ -32,6 +33,6 @@ object DebugFixtureBootstrap {
             expectedDatabaseFingerprint = impact.databaseFingerprint,
         )
         check(result.valid) { result.reason ?: "QA fixture import failed" }
-        prefs.edit().putBoolean(COMPLETE, true).commit()
+        prefs.edit(commit = true) { putBoolean(COMPLETE, true) }
     }
 }

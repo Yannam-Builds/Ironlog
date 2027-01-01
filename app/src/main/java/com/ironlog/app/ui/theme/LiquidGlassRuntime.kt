@@ -1,5 +1,7 @@
 package com.ironlog.app.ui.theme
 
+import com.ironlog.app.util.commitChecked
+import androidx.core.content.edit
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -12,12 +14,11 @@ internal class SharedPreferencesLiquidGlassStorage(private val preferences: Shar
 
     override fun write(enabled: Boolean) {
         val before = read()
-        if (!preferences.edit().putBoolean(AppearancePreferenceKeys.LIQUID_GLASS, enabled).commit()) {
+        if (!preferences.commitChecked { putBoolean(AppearancePreferenceKeys.LIQUID_GLASS, enabled) }) {
             // Failed commits may have updated SharedPreferences' in-memory cache already.
-            val rollback = preferences.edit()
-            if (before is Boolean) rollback.putBoolean(AppearancePreferenceKeys.LIQUID_GLASS, before)
-            else rollback.remove(AppearancePreferenceKeys.LIQUID_GLASS)
-            rollback.apply()
+            preferences.edit {
+                if (before is Boolean) putBoolean(AppearancePreferenceKeys.LIQUID_GLASS, before) else remove(AppearancePreferenceKeys.LIQUID_GLASS)
+            }
             throw IOException("Liquid glass navigation could not be saved. Please try again.")
         }
     }

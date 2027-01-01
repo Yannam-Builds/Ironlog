@@ -1,4 +1,8 @@
-﻿package com.ironlog.app.ui.screens.settings
+package com.ironlog.app.ui.screens.settings
+
+import com.ironlog.app.data.export.readUtf8Document
+import com.ironlog.app.data.export.MAX_JSON_BACKUP_DOCUMENT_BYTES
+import com.ironlog.app.data.export.WorkoutCsvCodec
 
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
@@ -24,6 +28,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.ui.text.style.TextAlign
 import com.ironlog.app.ui.theme.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,11 +49,13 @@ import com.ironlog.app.ui.components.ScreenHeader
 import com.ironlog.app.ui.context.useTheme
 import com.ironlog.app.ui.theme.IronLogType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private val IMPORT_SOURCES = listOf(
     Triple("ironlog_json",    "IronLog Backup",  arrayOf("application/json", "text/plain", "*/*")),
+    Triple("fit", "FIT activity", arrayOf("application/octet-stream", "*/*")),
     Triple("strong_csv",      "Strong CSV",      arrayOf("text/comma-separated-values", "text/csv", "text/plain", "*/*")),
     Triple("hevy_csv",        "Hevy CSV",        arrayOf("text/comma-separated-values", "text/csv", "text/plain", "*/*")),
     Triple("openweight_json", "OpenWeight JSON", arrayOf("application/json", "text/plain", "*/*")),
@@ -66,35 +73,57 @@ fun ImportCenterScreen(
     val scope = rememberCoroutineScope()
 
     var selected by remember { mutableStateOf("ironlog_json") }
+    var sourceWeightUnit by remember { mutableStateOf("kg") }
     var pickedText by remember { mutableStateOf("") }
     var preview by remember { mutableStateOf<CsvPreview?>(null) }
     var status by remember { mutableStateOf("") }
     var isWorking by remember { mutableStateOf(false) }
     var showConfirm by remember { mutableStateOf(false) }
+    val previewRequests = remember { ImportPreviewRequests() }
 
     val repo = remember { WorkoutRepository() }
     val importExportRepo = remember { ImportExportRepository() }
 
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch(Dispatchers.IO) {
-            val text = runCatching {
-                ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
-            }.getOrElse { e ->
-                withContext(Dispatchers.Main) { status = "Could not read file: ${e.message}" }
-                return@launch
+        if (uri == null || isWorking) return@rememberLauncherForActivityResult
+        val request = previewRequests.begin(selected, sourceWeightUnit)
+        isWorking = true
+        pickedText = ""
+        preview = null
+        status = "Reading file…"
+        scope.launch {
+            try {
+                val (text, pv) = withContext(Dispatchers.IO) {
+                    val text = requireNotNull(ctx.contentResolver.openInputStream(uri)).use {
+                        when (request.source) {
+                            "ironlog_json" -> com.ironlog.app.data.export.BackupArchive.readLegacyOrArchive(it)
+                            "fit" -> com.ironlog.app.data.export.FitActivityCodec.toBackup(it)
+                            else -> readUtf8Document(it, if (request.source.endsWith("_csv")) WorkoutCsvCodec.MAX_BYTES
+                                else MAX_JSON_BACKUP_DOCUMENT_BYTES, "Import file")
+                        }
+                    }
+                    val format = if (request.source == "fit") "ironlog_json" else request.source
+                    text to buildImportPreview(text, format, request.weightUnit)
+                }
+                if (previewRequests.isCurrent(request, selected, sourceWeightUnit)) {
+                    pickedText = text; preview = pv; status = ""
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                if (previewRequests.isCurrent(request, selected, sourceWeightUnit)) status = "Could not read file: ${e.message}"
+            } finally {
+                if (previewRequests.owns(request)) isWorking = false
             }
-            val pv = buildImportPreview(text, selected)
-            withContext(Dispatchers.Main) { pickedText = text; preview = pv; status = "" }
         }
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 80.dp),
-        verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(14.dp),
+        modifier = Modifier.fillMaxSize().background(c.bg).settingsToolInsets(),
+        contentPadding = settingsPagePadding,
+        verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(settingsPageSectionGap),
     ) {
-        item { ScreenHeader(title = "IMPORT", onBack = onBack) }
+        item { ScreenHeader(title = "Import", onBack = onBack) }
 
         item {
             Text("Choose your source format, then pick the file from your device. A preview appears before anything is written.",
@@ -103,7 +132,7 @@ fun ImportCenterScreen(
 
         // Source format selector
         item {
-            Text("SOURCE FORMAT", color = c.accent, fontSize = IronLogType.eyebrow.fontSize.sp,
+            Text("Source format", color = c.accent, fontSize = IronLogType.eyebrow.fontSize.sp,
                 fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = IronLogType.eyebrow.letterSpacing.sp)
         }
         item {
@@ -116,11 +145,29 @@ fun ImportCenterScreen(
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (sel) c.accentSoft else c.card)
                             .border(1.dp, if (sel) c.accentBorder else c.cardBorder, RoundedCornerShape(10.dp))
-                            .clickable { selected = id; preview = null; pickedText = "" }
+                            .clickable(enabled = !isWorking) { previewRequests.invalidate(); selected = id; preview = null; pickedText = ""; status = "" }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
                         Text(label, color = if (sel) c.accent else c.text, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
                             fontSize = IronLogType.body.fontSize.sp)
+                    }
+                }
+            }
+        }
+
+        if (selected.endsWith("_csv")) item {
+            CsvWeightUnitSelector(sourceWeightUnit, !isWorking) { unit ->
+                sourceWeightUnit = unit
+                preview = null
+                val selectedText = pickedText
+                val request = previewRequests.begin(selected, unit)
+                if (selectedText.isNotBlank()) {
+                    isWorking = true
+                    scope.launch {
+                        try {
+                            val pv = withContext(Dispatchers.IO) { buildImportPreview(selectedText, request.source, request.weightUnit) }
+                            if (previewRequests.isCurrent(request, selected, sourceWeightUnit)) preview = pv
+                        } finally { if (previewRequests.owns(request)) isWorking = false }
                     }
                 }
             }
@@ -136,14 +183,14 @@ fun ImportCenterScreen(
                 },
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !isWorking,
-            ) { Text("Pick File to Import") }
+            ) { Text("Pick File to Import", textAlign = TextAlign.Center) }
         }
 
         // Preview card
         preview?.let { pv ->
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = c.card), border = BorderStroke(1.dp, c.cardBorder)) {
-                    Column(Modifier.fillMaxWidth().appPadding(14.dp), verticalArrangement = appSpacedBy(6.dp)) {
+                    Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding), verticalArrangement = appSpacedBy(8.dp)) {
                         Text("Preview", color = c.text, fontSize = IronLogType.section.fontSize.sp, fontWeight = FontWeight.Bold)
                         Text("${pv.validRows} rows ready to import", color = c.subtext)
                         if (pv.domainCounts.isNotEmpty())
@@ -160,17 +207,17 @@ fun ImportCenterScreen(
                     onClick = { showConfirm = true },
                     modifier = Modifier.fillMaxWidth(),
                     enabled = pv.canImport && !isWorking,
-                ) { Text(if (selected == "ironlog_json") "Restore ${pv.validRows} rows" else "Import ${pv.validRows} rows") }
+                ) { Text(if (selected == "ironlog_json") "Restore ${pv.validRows} rows" else "Import ${pv.validRows} rows", textAlign = TextAlign.Center) }
             }
         }
 
         if (status.isNotBlank()) item { Text(status, color = c.accent) }
     }
 
-    if (showConfirm && selected == "ironlog_json") {
-        BackupRestoreDialog(pickedText, importExportRepo, onDismiss = { showConfirm = false }) { result ->
+    if (showConfirm && selected in setOf("ironlog_json", "fit")) {
+        BackupRestoreDialog(pickedText, importExportRepo, onDismiss = { showConfirm = false }, mergeOnly = selected == "fit") { result ->
             showConfirm = false
-            status = "Restored ${result.workouts} workouts and ${result.sets} sets." +
+            status = if (selected == "fit") "FIT activity imported." else "Restored ${result.workouts} workouts and ${result.sets} sets." +
                 if (result.recoverySnapshot != null) " Pre-restore snapshot saved in Backup Center." else ""
             preview = null
             pickedText = ""
@@ -210,9 +257,9 @@ fun ImportCenterScreen(
                             isWorking = false; preview = null; pickedText = ""
                         }
                     }
-                }) { Text(if (selected == "ironlog_json") "Restore" else "Import") }
+                }) { Text(if (selected == "ironlog_json") "Restore" else "Import", textAlign = TextAlign.Center) }
             },
-            dismissButton = { TextButton(onClick = { showConfirm = false }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { showConfirm = false }) { Text("Cancel", textAlign = TextAlign.Center) } },
         )
     }
 }

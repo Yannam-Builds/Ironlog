@@ -4,8 +4,8 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TypographySettingsTest {
-    @Test fun `defaults preserve Lexend and original weights`() {
-        assertEquals(TypographySelection("lexend", TypographyPreset.ORIGINAL), TypographySelection.fromStored(null, null))
+    @Test fun `defaults use Inter and preserve original weights`() {
+        assertEquals(TypographySelection("inter", TypographyPreset.ORIGINAL), TypographySelection.fromStored(null, null))
         assertEquals(900, TypographySelection().weightFor(900))
         assertEquals(400, TypographySelection().weightFor(400))
     }
@@ -13,7 +13,7 @@ class TypographySettingsTest {
     @Test fun `invalid and mistyped storage falls back independently`() {
         assertEquals(TypographySelection(), TypographySelection.fromStored(42, true))
         assertEquals(TypographySelection("inter", TypographyPreset.ORIGINAL), TypographySelection.fromStored("inter", "missing"))
-        assertEquals(TypographySelection("lexend", TypographyPreset.LIGHT), TypographySelection.fromStored("missing", "light"))
+        assertEquals(TypographySelection("inter", TypographyPreset.LIGHT), TypographySelection.fromStored("missing", "light"))
     }
 
     @Test fun `catalog contains exactly twenty additions and stable unique IDs`() {
@@ -26,7 +26,7 @@ class TypographySettingsTest {
         val light = TypographySelection(preset = TypographyPreset.LIGHT)
         val regular = TypographySelection(preset = TypographyPreset.REGULAR)
         val bold = TypographySelection(preset = TypographyPreset.BOLD)
-        assertEquals(listOf(350, 450, 450), listOf(400, 500, 900).map(light::weightFor))
+        assertEquals(listOf(350, 450, 600), listOf(400, 500, 900).map(light::weightFor))
         assertEquals(listOf(400, 500, 600), listOf(400, 500, 900).map(regular::weightFor))
         assertEquals(listOf(500, 650, 750), listOf(400, 500, 900).map(bold::weightFor))
     }

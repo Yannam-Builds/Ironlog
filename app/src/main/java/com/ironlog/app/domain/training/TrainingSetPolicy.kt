@@ -21,10 +21,20 @@ object TrainingSetPolicy {
     private val assistedName = Regex("\\bassisted\\b", RegexOption.IGNORE_CASE)
 
     /** Same metadata resolution for library, history and active-workout adapters; no DB mutation. */
-    fun isBodyweight(exercise: HistoryExercise): Boolean = exercise.isBodyweight ||
-        exercise.equipment.key() == "bodyweight" ||
-        exercise.trackingType.key() in setOf("bodyweight_reps", "bodyweight_plus_weight_reps", "weighted_bodyweight", "assisted_bodyweight") ||
-        bodyweightNames.containsMatchIn(exercise.name)
+    fun isBodyweight(exercise: HistoryExercise): Boolean = isBodyweight(
+        exercise.name, exercise.equipment, exercise.trackingType, exercise.isBodyweight,
+    )
+
+    private val resistanceStation = Regex("\\b(?:cables?|machines?|selectorized|plate[- ]loaded)\\b", RegexOption.IGNORE_CASE)
+    private val bodyweightModes = setOf("bodyweight", "bodyweight_reps", "bodyweight_plus_weight_reps", "weighted_bodyweight", "assisted_bodyweight")
+
+    fun isBodyweight(name: String, equipment: String?, trackingType: String?, explicit: Boolean): Boolean {
+        if (explicit || equipment.key().replace(" ", "") == "bodyweight" || trackingType.key() in bodyweightModes) return true
+        if (!bodyweightNames.containsMatchIn(name)) return false
+        // A cable crunch and a seated dip machine use their own load. Assisted dips still use the athlete's weight.
+        return assistedName.containsMatchIn(name) ||
+            (!resistanceStation.containsMatchIn(equipment.orEmpty()) && !resistanceStation.containsMatchIn(name))
+    }
 
     fun tracking(exercise: HistoryExercise): TrackingMode {
         val raw = exercise.trackingType.key()

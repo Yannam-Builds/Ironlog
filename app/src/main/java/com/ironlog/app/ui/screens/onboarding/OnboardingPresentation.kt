@@ -22,54 +22,6 @@ internal fun onboardingContentLayoutSpec(
     )
 }
 
-internal data class WelcomeHeroLayoutSpec(
-    val isCompact: Boolean,
-    val mascotSizeDp: Int,
-    val mascotViewportHeightDp: Int,
-    val bannerGapDp: Int,
-)
-
-internal fun welcomeHeroLayoutSpec(
-    availableHeightDp: Int,
-    fontScale: Float,
-): WelcomeHeroLayoutSpec {
-    val compact = availableHeightDp < 720 || fontScale >= 1.25f
-    val roomy = availableHeightDp >= 860 && fontScale < 1.15f
-    return when {
-        compact -> WelcomeHeroLayoutSpec(
-            isCompact = true,
-            mascotSizeDp = 124,
-            mascotViewportHeightDp = 140,
-            bannerGapDp = 12,
-        )
-        roomy -> WelcomeHeroLayoutSpec(
-            isCompact = false,
-            mascotSizeDp = 176,
-            mascotViewportHeightDp = 196,
-            bannerGapDp = 14,
-        )
-        else -> WelcomeHeroLayoutSpec(
-            isCompact = false,
-            mascotSizeDp = 150,
-            mascotViewportHeightDp = 168,
-            bannerGapDp = 12,
-        )
-    }
-}
-
-/**
- * Supporting onboarding art stays visibly quieter than the welcome hero and
- * shrinks on compact or large-text layouts instead of crowding the content.
- */
-internal fun supportingMascotSizeDp(
-    availableHeightDp: Int,
-    fontScale: Float,
-): Int = when {
-    availableHeightDp < 720 || fontScale >= 1.25f -> 88
-    availableHeightDp >= 860 && fontScale < 1.15f -> 112
-    else -> 100
-}
-
 internal data class WheelSheetHeaderLayoutSpec(
     val actionSlotWeight: Float = 1f,
     val titleSlotWeight: Float = 1f,
@@ -149,4 +101,63 @@ private fun formatTrainingExperience(months: Int): String = when {
     months < 12 -> if (months == 1) "1 month" else "$months months"
     months % 12 == 0 -> if (months == 12) "1 yr" else "${months / 12} yrs"
     else -> "${months / 12} yr ${months % 12} mo"
+}
+
+private val ONBOARDING_SHORT_DAYS = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+/** "Mon, Wed, Fri" in week order; an empty set reads as "No days". */
+internal fun onboardingDayList(indices: Set<Int>): String =
+    indices.filter { it in 0..6 }.sorted().map { ONBOARDING_SHORT_DAYS[it] }
+        .ifEmpty { listOf("No days") }.joinToString(", ")
+
+internal fun onboardingWeeklyTargetLabel(indices: Set<Int>): String {
+    val count = indices.count { it in 0..6 }
+    return if (count == 1) "1 day a week" else "$count days a week"
+}
+
+internal fun onboardingGoalLabel(goalMode: String): String = when (goalMode.uppercase()) {
+    "STRENGTH" -> "Strength"
+    "HYPERTROPHY" -> "Muscle growth"
+    "GENERAL_FITNESS" -> "General fitness"
+    else -> goalMode.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
+}
+
+internal fun onboardingProgressionLabel(progressionStyle: String): String =
+    OnboardingConfig.baselineOptions.firstOrNull { it.progressionStyle == progressionStyle }?.label
+        ?: progressionStyle.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
+
+/**
+ * What Quick Start will actually save, read from the current draft so that going Back to Welcome after
+ * changing something still describes the real result.
+ */
+internal fun quickStartSummary(draft: OnboardingDraft): String = listOf(
+    draft.userName.trim().ifBlank { "Athlete" },
+    onboardingGoalLabel(draft.goalMode),
+    onboardingDayList(draft.selectedDayIndices),
+    draft.weightUnit.lowercase(),
+    if (draft.intelligenceMode == com.ironlog.app.domain.intelligence.INTELLIGENCE_MODE_CLOUD_AI) "cloud coaching" else "on-device coaching",
+).joinToString(" · ")
+
+/**
+ * Starter plans are already filtered for the athlete's schedule, so repeating "3 days/week" and the same
+ * experience level on every card says nothing. Keep only details that tell the options apart.
+ */
+internal fun starterPlanDetails(recommendations: List<com.ironlog.app.domain.intelligence.ProgramRecommendation>): Map<String, String> {
+    val experienceVaries = recommendations.map { it.experienceLabel }.distinct().size > 1
+    val daysVary = recommendations.map { it.template.days.size }.distinct().size > 1
+    return recommendations.associate { recommendation ->
+        val template = recommendation.template
+        val perSession = template.days
+            .map { day -> day.exercises.count { it.isWarmup != true } }
+            .takeIf { it.isNotEmpty() }
+            ?.average()
+            ?.let { kotlin.math.round(it).toInt() }
+        val parts = buildList {
+            if (daysVary) add("${template.days.size} days")
+            perSession?.let { add(if (it == 1) "1 exercise per session" else "$it exercises per session") }
+            add(recommendation.sessionLengthLabel)
+            if (experienceVaries) add(recommendation.experienceLabel)
+        }
+        template.id to parts.joinToString(" · ")
+    }
 }

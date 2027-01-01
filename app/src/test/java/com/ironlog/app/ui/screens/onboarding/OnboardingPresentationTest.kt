@@ -2,7 +2,6 @@ package com.ironlog.app.ui.screens.onboarding
 
 import com.ironlog.app.domain.gamification.AthleteCalibration
 import com.ironlog.app.domain.gamification.BaselineCalibrationEngine
-import com.ironlog.app.ui.screens.home.dailyProofVisualSpec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,46 +17,6 @@ class OnboardingPresentationTest {
         assertEquals(18, largeText.horizontalPaddingDp)
         assertEquals(24, regular.horizontalPaddingDp)
         assertTrue(compactPhone.bottomPaddingDp >= 48)
-    }
-
-    @Test
-    fun `welcome hero always reserves a separate mascot viewport and banner gap`() {
-        val compact = welcomeHeroLayoutSpec(availableHeightDp = 640, fontScale = 1.35f)
-        val roomy = welcomeHeroLayoutSpec(availableHeightDp = 900, fontScale = 1f)
-
-        assertTrue(compact.isCompact)
-        assertTrue(compact.mascotViewportHeightDp >= compact.mascotSizeDp)
-        assertTrue(compact.bannerGapDp >= 12)
-        assertTrue(compact.mascotSizeDp < roomy.mascotSizeDp)
-    }
-
-    @Test
-    fun `supporting mascot remains subordinate to the welcome hero on every height`() {
-        val compactHero = welcomeHeroLayoutSpec(availableHeightDp = 640, fontScale = 1.35f)
-        val roomyHero = welcomeHeroLayoutSpec(availableHeightDp = 900, fontScale = 1f)
-        val compactSupporting = supportingMascotSizeDp(availableHeightDp = 640, fontScale = 1.35f)
-        val roomySupporting = supportingMascotSizeDp(availableHeightDp = 900, fontScale = 1f)
-
-        assertTrue(compactSupporting in 80 until compactHero.mascotSizeDp)
-        assertTrue(roomySupporting in 80 until roomyHero.mascotSizeDp)
-        assertTrue(compactSupporting <= roomySupporting)
-    }
-
-    @Test
-    fun `mascot hierarchy remains consistent with the home daily proof art`() {
-        val compactHome = dailyProofVisualSpec(320f).imageSizeDp
-        val regularHome = dailyProofVisualSpec(390f).imageSizeDp
-        val roomyHome = dailyProofVisualSpec(480f).imageSizeDp
-        val compactSupporting = supportingMascotSizeDp(availableHeightDp = 640, fontScale = 1.35f)
-        val regularSupporting = supportingMascotSizeDp(availableHeightDp = 800, fontScale = 1f)
-        val roomySupporting = supportingMascotSizeDp(availableHeightDp = 900, fontScale = 1f)
-        val compactHero = welcomeHeroLayoutSpec(availableHeightDp = 640, fontScale = 1.35f).mascotSizeDp
-        val regularHero = welcomeHeroLayoutSpec(availableHeightDp = 800, fontScale = 1f).mascotSizeDp
-        val roomyHero = welcomeHeroLayoutSpec(availableHeightDp = 900, fontScale = 1f).mascotSizeDp
-
-        assertTrue(compactHome < compactSupporting && compactSupporting < compactHero)
-        assertTrue(regularHome < regularSupporting && regularSupporting < regularHero)
-        assertTrue(roomyHome < roomySupporting && roomySupporting < roomyHero)
     }
 
     @Test

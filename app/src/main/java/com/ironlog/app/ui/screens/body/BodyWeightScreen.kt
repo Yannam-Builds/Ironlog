@@ -3,6 +3,8 @@
 import com.ironlog.app.ui.theme.appGapDp
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -77,7 +79,7 @@ fun computeMovingAverage(entries: List<NormalizedBodyWeightEntry>, windowDays: I
     window.sumOf { it.weight } / window.size
 }
 fun summaryCards(summary: BodyWeightSummary, unit: String) = listOf(
-    SummaryCard("current", "Current Weight", formatWeightValue(summary.currentWeight, unit), summary.currentWeight),
+    SummaryCard("current", "Current Weight", formatWeightValue(summary.currentWeight, unit), null),
     SummaryCard("prev", "Change vs Previous", formatSigned(summary.changeFromPrevious, unit), summary.changeFromPrevious),
     SummaryCard("trend", "Weekly Trend", formatSigned(summary.weeklyTrend, unit), summary.weeklyTrend),
     SummaryCard("week", "This Week Change", formatSigned(summary.weekChange, unit), summary.weekChange),
@@ -95,6 +97,7 @@ fun BodyWeightScreen(
     onLogBodyWeight: suspend (BodyMeasurementInput) -> Unit,
     onDeleteBodyWeightEntry: suspend (String) -> Unit,
     onSetGoalWeight: suspend (Double?) -> Unit = {},
+    embedded: Boolean = false,
 ) {
     val colors = useTheme()
     val context = LocalContext.current
@@ -103,12 +106,23 @@ fun BodyWeightScreen(
     var range by remember { mutableStateOf("30D") }
     var error by remember { mutableStateOf<String?>(null) }
     val allEntriesAsc = remember(bodyWeight) { normalizeBodyWeightEntries(bodyWeight.map { RawBodyWeightEntry(it.id, it.weight, it.date) }) }
-    val selectedEntriesAsc = remember(allEntriesAsc, range) { filterEntriesByRange(allEntriesAsc, range) }
+    val selectedEntriesAsc = remember(allEntriesAsc, range) { filterEntriesByRange(dedupeLatestEntryByDay(allEntriesAsc), range) }
     val chartEntries = remember(selectedEntriesAsc) { downsampleSeries(selectedEntriesAsc) }
     val summary = remember(allEntriesAsc, selectedEntriesAsc) { calculateBodyWeightSummary(allEntriesAsc, selectedEntriesAsc) }
     val cards = remember(summary, weightUnit) { summaryCards(summary, weightUnit) }
     val historyDesc = remember(allEntriesAsc) { allEntriesAsc.sortedByDescending { it.timestamp } }
     val scope = rememberCoroutineScope()
+    var mutating by remember { mutableStateOf(false) }
+    fun mutate(action: suspend () -> Unit) {
+        if (mutating) return
+        mutating = true
+        scope.launch {
+            try { action() }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { error = "Could not save the change. Your saved entries are intact; try again." }
+            finally { mutating = false }
+        }
+    }
     val settingsRepo = remember { SettingsRepository() }
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }  // GAP-09: delete confirmation
     var heightCm by remember { mutableStateOf<Double?>(null) }
@@ -137,8 +151,11 @@ fun BodyWeightScreen(
         goalInput = bodyWeightInputTextFromKg(goalWeight, weightUnit)
     }
 
-    Column(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp).navigationBarsPadding()) {
-        ScreenHeader(title = "BODY WEIGHT", onBack = onBack)
+    LazyColumn(Modifier.fillMaxSize().background(colors.bg).then(if (embedded) Modifier else Modifier.statusBarsPadding()).padding(horizontal = 16.dp).navigationBarsPadding(),
+        contentPadding = PaddingValues(top = 16.dp, bottom = 24.dp), verticalArrangement = appSpacedBy(10.dp)) {
+        item { Column {
+        if (!embedded) ScreenHeader(title = "Body weight", onBack = onBack)
+        if (mutating) LinearProgressIndicator(Modifier.fillMaxWidth())
         CardBlock("LOG BODY WEIGHT") {
             Row(horizontalArrangement = appSpacedBy(10.dp)) {
                 OutlinedTextField(
@@ -155,7 +172,7 @@ fun BodyWeightScreen(
                         error = "Please enter a value between ${formatWeightValue(20.0, weightUnit)} and ${formatWeightValue(400.0, weightUnit)}."
                         return@Button
                     }
-                    scope.launch {
+                    mutate {
                         onLogBodyWeight(BodyMeasurementInput(measuredAt = System.currentTimeMillis(), bodyweight = weightKg))
                         weightInput = ""
                     }
@@ -179,7 +196,7 @@ fun BodyWeightScreen(
                         error = "Goal must be between ${formatWeightValue(20.0, weightUnit)} and ${formatWeightValue(400.0, weightUnit)}."
                         return@Button
                     }
-                    scope.launch { onSetGoalWeight(goalKg) }
+                    mutate { onSetGoalWeight(goalKg) }
                 }) { Text("SET") }
             }
             // GAP-13: predicted goal-reach date
@@ -235,7 +252,7 @@ fun BodyWeightScreen(
                     val h = heightInput.trim().toDoubleOrNull()
                     if (h != null && h in 50.0..300.0) {
                         heightCm = h
-                        scope.launch { settingsRepo.setString("user_height_cm", h.toString()) }
+                        mutate { settingsRepo.setString("user_height_cm", h.toString()) }
                     }
                 }) { Text("SET") }
             }
@@ -250,11 +267,11 @@ fun BodyWeightScreen(
                 }
                 Row(horizontalArrangement = appSpacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column {
-                        Text("BMI", color = colors.muted, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 1.5.sp)
-                        Text(java.lang.String.format(Locale.US, "%.1f", bmi), color = bmiColor, fontSize = IronLogType.title.fontSize.sp, fontWeight = FontWeight.Black)
+                        Text("BMI", color = colors.muted, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 0.sp)
+                        Text(java.lang.String.format(Locale.US, "%.1f", bmi), color = bmiColor, fontSize = IronLogType.title.fontSize.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Column {
-                        Text("CATEGORY", color = colors.muted, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 1.5.sp)
+                        Text("Category", color = colors.muted, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 0.sp)
                         Text(cat, color = bmiColor, fontSize = IronLogType.section.fontSize.sp, fontWeight = FontWeight.Bold)
                     }
                 }
@@ -278,22 +295,22 @@ fun BodyWeightScreen(
                     ShareService.ShareMetric("Total change", formatSigned(summary.totalChange, weightUnit)),
                 ),
             )
-        }) { Text("Share Progress") }
+        }) { Text("Share progress") }
         CardBlock("WEIGHT TREND ($range · ${canonicalBodyWeightUnit(weightUnit).uppercase(Locale.US)})") {
             WeightChart(chartEntries, weightUnit, goalWeight)
         }
-        CardBlock("HISTORY") {
-            if (historyDesc.isEmpty()) Text("No body weight entries logged yet.", color = colors.muted)
-            historyDesc.forEach { entry ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column { Text(formatWeightValue(entry.weight, weightUnit), color = colors.text); Text(formatHistoryDate(entry.timestamp), color = colors.subtext, fontSize = IronLogType.meta.fontSize.sp) }
-                    // GAP-09: confirm before deleting
-                    Text("Delete", color = colors.muted, modifier = Modifier.clickable { pendingDeleteId = entry.id })
-                }
+        } }
+        item { Text("History", color = colors.muted, fontWeight = FontWeight.Bold) }
+        if (historyDesc.isEmpty()) item { Text("No body weight entries logged yet.", color = colors.muted) }
+        items(historyDesc, key = { it.id }) { entry ->
+            Row(Modifier.fillMaxWidth().background(colors.card, RoundedCornerShape(12.dp)).padding(12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column { Text(formatWeightValue(entry.weight, weightUnit), color = colors.text); Text(formatHistoryDate(entry.timestamp), color = colors.subtext, fontSize = IronLogType.meta.fontSize.sp) }
+                TextButton(onClick = { pendingDeleteId = entry.id }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Delete", color = colors.muted) }
             }
         }
     }
-    error?.let { AlertDialog(onDismissRequest = { error = null }, confirmButton = { TextButton({ error = null }) { Text("OK") } }, title = { Text("Invalid weight") }, text = { Text(it) }) }
+    error?.let { AlertDialog(onDismissRequest = { error = null }, confirmButton = { TextButton({ error = null }) { Text("OK") } }, title = { Text("Body tracking") }, text = { Text(it) }) }
 
     // GAP-09: delete confirmation dialog
     pendingDeleteId?.let { idToDelete ->
@@ -305,10 +322,10 @@ fun BodyWeightScreen(
                 TextButton(onClick = {
                     val id = idToDelete
                     pendingDeleteId = null
-                    scope.launch { onDeleteBodyWeightEntry(id) }
-                }) { Text("DELETE", color = colors.danger) }
+                    mutate { onDeleteBodyWeightEntry(id) }
+                }) { Text("Delete", color = colors.danger) }
             },
-            dismissButton = { TextButton(onClick = { pendingDeleteId = null }) { Text("CANCEL") } },
+            dismissButton = { TextButton(onClick = { pendingDeleteId = null }) { Text("Cancel") } },
         )
     }
 }
@@ -316,14 +333,14 @@ fun BodyWeightScreen(
 @Composable private fun CardBlock(title: String, content: @Composable ColumnScope.() -> Unit) {
     val colors = useTheme()
     Column(Modifier.fillMaxWidth().padding(bottom = appGapDp(12.dp, com.ironlog.app.ui.theme.SpacingRole.CARDS)).background(colors.card, RoundedCornerShape(16.dp)).border(1.dp, colors.cardBorder, RoundedCornerShape(16.dp)).appPadding(16.dp)) {
-        Text(title, color = colors.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 2.2.sp)
+        Text(title, color = colors.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.sp)
         Spacer(Modifier.height(appGapDp(12.dp))); content()
     }
 }
 @Composable private fun SummaryCardView(card: SummaryCard, modifier: Modifier = Modifier) {
     val colors = useTheme()
     val valueColor = if (card.raw == null || abs(card.raw) < 0.05) colors.subtext else if (card.raw < 0) colors.success else colors.warning
-    Column(modifier.background(colors.card, RoundedCornerShape(14.dp)).border(1.dp, colors.cardBorder, RoundedCornerShape(14.dp)).padding(12.dp)) { Text(card.label, color = colors.muted, fontSize = IronLogType.eyebrow.fontSize.sp); Text(card.value, color = valueColor, fontSize = IronLogType.section.fontSize.sp, fontWeight = FontWeight.Black) }
+    Column(modifier.background(colors.card, RoundedCornerShape(14.dp)).border(1.dp, colors.cardBorder, RoundedCornerShape(14.dp)).padding(12.dp)) { Text(card.label, color = colors.muted, fontSize = IronLogType.eyebrow.fontSize.sp); Text(card.value, color = valueColor, fontSize = IronLogType.section.fontSize.sp, fontWeight = FontWeight.SemiBold) }
 }
 private fun weightCatmullRomPath(pts: List<Offset>, tension: Float = 0.5f): Path {
     val path = Path()
@@ -387,7 +404,7 @@ private fun weightCatmullRomFillPath(pts: List<Offset>, baselineY: Float, tensio
         val yMax = max + pad
         val yRange = (yMax - yMin).takeIf { it != 0.0 } ?: 1.0
         val points = entries.mapIndexed { i, e ->
-            val x = if (entries.size == 1) PLOT.left + plotWidth / 2 else PLOT.left + (i.toFloat() / (entries.size - 1)) * plotWidth
+            val x = PLOT.left + bodyChartTimeFraction(e.timestamp, entries.first().timestamp, entries.last().timestamp) * plotWidth
             val y = PLOT.top + (((yMax - e.weight) / yRange).toFloat()) * plotHeight
             Offset(x, y)
         }
@@ -416,7 +433,7 @@ private fun weightCatmullRomFillPath(pts: List<Offset>, baselineY: Float, tensio
         // 7-day moving average line (dashed, also curved)
         if (ma.size >= 3) {
             val maPoints = ma.mapIndexed { i, v ->
-                val x = if (entries.size == 1) PLOT.left + plotWidth / 2 else PLOT.left + (i.toFloat() / (entries.size - 1)) * plotWidth
+                val x = PLOT.left + bodyChartTimeFraction(entries[i].timestamp, entries.first().timestamp, entries.last().timestamp) * plotWidth
                 val y = PLOT.top + (((yMax - v) / yRange).toFloat()) * plotHeight
                 Offset(x, y)
             }

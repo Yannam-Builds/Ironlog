@@ -3,7 +3,6 @@ package com.ironlog.app.data.repository
 import com.ironlog.app.data.objectbox.*
 import com.ironlog.app.data.history.HistoricalExerciseSnapshotCodec
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.Dispatchers
 import io.objectbox.BoxStore
 import org.junit.Assert.*
 import org.junit.Rule
@@ -13,12 +12,10 @@ import org.junit.rules.TemporaryFolder
 class WorkoutSessionNotesTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    private suspend fun withStore(block: suspend (BoxStore) -> Unit) {
-        val store = MyObjectBox.builder().directory(temporary.newFolder()).build()
-        try { block(store) } finally { store.closeThreadResources(); store.close() }
-    }
+    private suspend fun withStore(block: suspend (BoxStore) -> Unit) =
+        MyObjectBox.builder().directory(temporary.newFolder()).build().useRegistered { store -> block(store) }
 
-    @Test fun `completion flushes notes by durable repeated-exercise row and explicit blank clears`() = runBlocking(Dispatchers.IO) {
+    @Test fun `completion flushes notes by durable repeated-exercise row and explicit blank clears`() = runBlocking {
         withStore { store ->
             val settings = SettingsRepository(store.boxFor(AppSettingEntity::class.java))
             val repository = WorkoutRepository(settings, store)
@@ -42,7 +39,7 @@ class WorkoutSessionNotesTest {
         }
     }
 
-    @Test fun `native completion freezes current exercise metadata for later history reads`() = runBlocking(Dispatchers.IO) {
+    @Test fun `native completion freezes current exercise metadata for later history reads`() = runBlocking {
         withStore { store ->
             val settings = SettingsRepository(store.boxFor(AppSettingEntity::class.java))
             val repository = WorkoutRepository(settings, store)
@@ -76,7 +73,7 @@ class WorkoutSessionNotesTest {
         }
     }
 
-    @Test fun `foreign exercise note rejects and rolls back completion notes and active cleanup`() = runBlocking(Dispatchers.IO) {
+    @Test fun `foreign exercise note rejects and rolls back completion notes and active cleanup`() = runBlocking {
         withStore { store ->
             val settings = SettingsRepository(store.boxFor(AppSettingEntity::class.java))
             val repository = WorkoutRepository(settings, store)
@@ -99,7 +96,7 @@ class WorkoutSessionNotesTest {
         }
     }
 
-    @Test fun `clearing active exercise notes also replaces the draft without touching other note domains`() = runBlocking(Dispatchers.IO) {
+    @Test fun `clearing active exercise notes also replaces the draft without touching other note domains`() = runBlocking {
         withStore { store ->
             val settings = SettingsRepository(store.boxFor(AppSettingEntity::class.java))
             val repository = WorkoutRepository(settings, store)
@@ -157,7 +154,7 @@ class WorkoutSessionNotesTest {
         }
     }
 
-    @Test fun `clearing exercise notes rejects a stale active identity without partial writes`() = runBlocking(Dispatchers.IO) {
+    @Test fun `clearing exercise notes rejects a stale active identity without partial writes`() = runBlocking {
         withStore { store ->
             val settings = SettingsRepository(store.boxFor(AppSettingEntity::class.java))
             val repository = WorkoutRepository(settings, store)
@@ -183,7 +180,7 @@ class WorkoutSessionNotesTest {
         }
     }
 
-    @Test fun `clearing exercise notes rejects completed history without mutation`() = runBlocking(Dispatchers.IO) {
+    @Test fun `clearing exercise notes rejects completed history without mutation`() = runBlocking {
         withStore { store ->
             val settings = SettingsRepository(store.boxFor(AppSettingEntity::class.java))
             val repository = WorkoutRepository(settings, store)
@@ -209,7 +206,7 @@ class WorkoutSessionNotesTest {
         }
     }
 
-    @Test fun `completion uses monotonic duration override and clears dual clock state`() = runBlocking(Dispatchers.IO) {
+    @Test fun `completion uses monotonic duration override and clears dual clock state`() = runBlocking {
         withStore { store ->
             val settings = SettingsRepository(store.boxFor(AppSettingEntity::class.java))
             val repository = WorkoutRepository(settings, store)

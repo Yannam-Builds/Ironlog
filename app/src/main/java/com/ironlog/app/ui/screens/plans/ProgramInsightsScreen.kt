@@ -38,6 +38,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ironlog.app.ui.components.ScreenHeader
 import com.ironlog.app.ui.context.useTheme
 import com.ironlog.app.ui.model.HistoryEntry
+import com.ironlog.app.ui.model.UiPlanDay
+import com.ironlog.app.util.formatWeightFromKg
 import com.ironlog.app.ui.theme.IronLogRadius
 import com.ironlog.app.ui.theme.IronLogType
 import com.ironlog.app.ui.viewmodel.AppDataViewModel
@@ -61,44 +63,29 @@ fun ProgramInsightsScreen(
     // GAP-02: use the active plan, not just firstOrNull()
     val activePlan = state.plans.firstOrNull { it.isActive } ?: state.plans.firstOrNull()
     val workouts = state.history
+    val linkedWorkouts = remember(workouts, activePlan) { programWorkouts(workouts, activePlan?.days.orEmpty()) }
     val weeklyGoalDays = state.settings.weeklyGoalDays.coerceAtLeast(1)
 
     // GAP-01: real sessions-per-week from date range
-    val (sessionsPerWeek, adherence, consistency, weekCount) = remember(workouts, weeklyGoalDays) {
-        computeInsightsMetrics(workouts, weeklyGoalDays)
+    val (sessionsPerWeek, adherence, consistency, weekCount) = remember(linkedWorkouts, weeklyGoalDays) {
+        computeInsightsMetrics(linkedWorkouts, weeklyGoalDays)
     }
 
     // GAP-17: per-day adherence breakdown for active plan
     val perDayStats = remember(workouts, activePlan) {
         if (activePlan == null) emptyList()
-        else computePerDayAdherence(workouts, activePlan.days.map { it.name })
+        else computePerDayAdherence(linkedWorkouts, activePlan.days)
     }
 
-    // PRs set since plan creation (approximate: since earliest workout)
-    val prSincePlan = remember(workouts) {
-        if (workouts.isEmpty()) emptyList<Pair<String, Double?>>()
-        else {
-            val cutoff = workouts.minByOrNull { it.date }?.date ?: return@remember emptyList()
-            workouts.filter { it.date >= cutoff }
-                .flatMap { it.exercises }
-                .groupBy { it.name }
-                .mapValues { (_, exList) ->
-                    exList.flatMap { it.sets }
-                        .filter { it.type != "warmup" && it.weight > 0 }
-                        .maxByOrNull { it.weight }?.weight
-                }
-                .filterValues { it != null }
-                .toList()
-                .sortedByDescending { it.second }
-                .take(5)
-        }
+    val prSincePlan = remember(workouts, activePlan, state.prResetAtEpochMs) {
+        programLiftRecords(workouts, activePlan?.days.orEmpty(), resetAt = state.prResetAtEpochMs?.let(Instant::ofEpochMilli))
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding().padding(16.dp),
         verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(12.dp),
     ) {
-        item { ScreenHeader(title = "PROGRAM INSIGHTS", onBack = onBack) }
+        item { ScreenHeader(title = "Program insights", onBack = onBack) }
 
         // ── Current Program ────────────────────────────────────────────────
         item {
@@ -106,8 +93,9 @@ fun ProgramInsightsScreen(
                 Text(activePlan?.name ?: "No active program selected.", color = c.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (activePlan != null) {
                     Text("${activePlan.days.size} training days", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                    Text("Adherence uses sessions linked to this plan's current days. Unlinked older sessions are excluded.", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
                 } else {
-                    Button(onClick = onOpenPlans, modifier = Modifier.padding(top = 8.dp)) { Text("GO TO PLANS") }
+                    Button(onClick = onOpenPlans, modifier = Modifier.padding(top = 8.dp)) { Text("Go to plans") }
                 }
             }
         }
@@ -116,7 +104,7 @@ fun ProgramInsightsScreen(
         item {
             InsightsCard("Adherence") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("$adherence%", color = c.accent, fontSize = IronLogType.title.fontSize.sp, fontWeight = FontWeight.Black)
+                    Text("$adherence%", color = c.accent, fontSize = IronLogType.title.fontSize.sp, fontWeight = FontWeight.SemiBold)
                     Text("$weeklyGoalDays days/wk goal", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
                 }
                 LinearProgressIndicator(
@@ -141,7 +129,7 @@ fun ProgramInsightsScreen(
         item {
             InsightsCard("Consistency") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("$consistency%", color = c.accent, fontSize = IronLogType.title.fontSize.sp, fontWeight = FontWeight.Black)
+                    Text("$consistency%", color = c.accent, fontSize = IronLogType.title.fontSize.sp, fontWeight = FontWeight.SemiBold)
                     Text("of weeks hit goal", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
                 }
                 LinearProgressIndicator(
@@ -184,11 +172,15 @@ fun ProgramInsightsScreen(
         // ── Top PRs ───────────────────────────────────────────────────────
         if (prSincePlan.isNotEmpty()) {
             item {
-                InsightsCard("Top Lifts (All Time)") {
-                    prSincePlan.forEach { (name, weight) ->
+                InsightsCard("Program e1RM Records") {
+                    Text("Latest records earned in this plan, ranked by gain over each lift's preceding record. e1RM is an estimate.", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                    prSincePlan.forEach { record ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(name, color = c.text, fontSize = IronLogType.body.fontSize.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${weight?.let { "%.1f".format(it) }} kg", color = c.accent, fontSize = IronLogType.body.fontSize.sp, fontWeight = FontWeight.Bold)
+                            Text(record.exerciseName, color = c.text, fontSize = IronLogType.body.fontSize.sp, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(formatWeightFromKg(record.value, state.settings.weightUnit), color = c.accent, fontSize = IronLogType.body.fontSize.sp, fontWeight = FontWeight.Bold)
+                                Text(java.lang.String.format(java.util.Locale.US, "+%.1f%%", programRecordGainPercent(record)), color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                            }
                         }
                     }
                 }
@@ -248,12 +240,15 @@ internal fun computeInsightsMetrics(workouts: List<HistoryEntry>, weeklyGoalDays
     return InsightsMetrics(sessionsPerWeek, adherence, consistency, weekCount)
 }
 
-private fun computePerDayAdherence(workouts: List<HistoryEntry>, planDayNames: List<String>): List<Pair<String, Int>> {
-    // Count how many times each plan day name appears in workout names
-    return planDayNames.map { dayName ->
-        val count = workouts.count { it.name.contains(dayName, ignoreCase = true) || it.dayName?.contains(dayName, ignoreCase = true) == true }
-        dayName to count
-    }.filter { it.first.isNotBlank() }
+internal fun programWorkouts(workouts: List<HistoryEntry>, days: List<UiPlanDay>): List<HistoryEntry> {
+    val ids = days.map { it.id }.filter { it.isNotBlank() }.toSet()
+    return workouts.filter { it.planDayUid in ids }
+}
+
+internal fun computePerDayAdherence(workouts: List<HistoryEntry>, days: List<UiPlanDay>): List<Pair<String, Int>> {
+    return days.filter { it.name.isNotBlank() }.map { day ->
+        day.name to workouts.count { day.id.isNotBlank() && it.planDayUid == day.id }
+    }
 }
 
 // ── Card composable ───────────────────────────────────────────────────────────

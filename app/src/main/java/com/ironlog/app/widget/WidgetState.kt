@@ -57,6 +57,11 @@ data class WidgetState(
     val visualState: WidgetVisualState = WidgetVisualState.ACTIVE_STREAK,
 
     val lastUpdatedEpochMs: Long = 0L,
+    val latestWeight: WidgetWeightPoint? = null,
+    val recentWeights: List<WidgetWeightPoint> = emptyList(),
+    val weightUnit: String = "kg",
+    val distanceUnit: String = "KILOMETERS",
+    val activitySummary: WidgetActivitySummary? = null,
 ) {
     val xpPercent: Float
         get() = if (xpForNextLevel <= 0L) 0f
@@ -66,3 +71,16 @@ data class WidgetState(
         get() = if (weeklyGoal <= 0) 0f
         else (weekSessionsCount.toFloat() / weeklyGoal.toFloat()).coerceIn(0f, 1f)
 }
+
+@Serializable
+data class WidgetWeightPoint(val epochMs: Long, val kilograms: Double)
+
+@Serializable
+data class WidgetActivitySummary(
+    val strengthCount: Int,
+    val strengthVolumeKg: Double,
+    val runMeters: Double,
+    val bikeMeters: Double,
+    val cardioCount: Int,
+    val activeMinutes: Long,
+)

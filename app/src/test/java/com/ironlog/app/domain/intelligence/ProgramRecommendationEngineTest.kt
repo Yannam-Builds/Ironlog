@@ -1,5 +1,7 @@
 package com.ironlog.app.domain.intelligence
 
+import com.ironlog.app.data.seed.toPlanObject
+import com.ironlog.app.data.seed.forStarterSchedule
 import com.ironlog.app.data.seed.PROGRAM_TEMPLATES
 import com.ironlog.app.data.seed.ProgramTemplate
 import com.ironlog.app.data.model.FullPlanDay
@@ -131,4 +133,19 @@ class ProgramRecommendationEngineTest {
         id = name, name = name, category = "HYPERTROPHY", description = "",
         days = listOf(FullPlanDay("Day", "#FFFFFF", exercises.map { PlanExerciseInput(name = it, sets = 3) })),
     )
+
+    @Test fun twoDayStarterRanksAndSavesOnlyRequiredSessions() {
+        val profile = ProgramRecommendationProfile(goalMode = "general_fitness", weeklyDays = 2)
+        val ranked = ProgramRecommendationEngine.rank(
+            PROGRAM_TEMPLATES.map { it.forStarterSchedule(profile.weeklyDays) }, profile
+        )
+        val best = ranked.first()
+        assertEquals("minimalist_full_body_23", best.template.id)
+        assertTrue(best.reason.contains("Fits your 2-day schedule"))
+        val original = PROGRAM_TEMPLATES.single { it.id == best.template.id }
+        assertEquals(original.days.take(2), original.forStarterSchedule(2).toPlanObject().days)
+        assertEquals(3, original.forStarterSchedule(3).days.size)
+        assertEquals(3, original.days.size)
+        assertTrue(PROGRAM_TEMPLATES.filterNot { it == original }.all { it.forStarterSchedule(2) == it })
+    }
 }

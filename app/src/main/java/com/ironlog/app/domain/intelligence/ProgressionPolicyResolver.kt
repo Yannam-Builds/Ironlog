@@ -170,6 +170,33 @@ object ProgressionPolicyResolver {
         else -> null
     }
 
+    /**
+     * Goal-aware effort default. Strength gains are similar across a wide range of reps in
+     * reserve, while hypertrophy improves closer to failure, so hypertrophy goals may take
+     * isolation work to 1 RIR. Strength goals keep compounds at 2 or more. Only IronLog's own
+     * defaults (conservative fallback, plan double/linear models) are adjusted; an explicit
+     * RPE/RIR target, %1RM model or the user's global style always wins.
+     */
+    fun goalAdjusted(policy: ResolvedProgressionPolicy, goalMode: String?, isCompound: Boolean?): ResolvedProgressionPolicy {
+        if (isCompound == null) return policy
+        val adjustable = policy.source == ProgressionPolicySource.CONSERVATIVE_DEFAULT ||
+            (policy.source == ProgressionPolicySource.PLAN_RULES &&
+                policy.strategy in setOf(ProgressionStrategy.DOUBLE_PROGRESSION, ProgressionStrategy.LINEAR))
+        if (!adjustable) return policy
+        val goal = goalMode.canonicalToken()
+        val margin = when {
+            goal == "strength" && isCompound -> maxOf(policy.minimumEffortMargin, 2.0)
+            goal == "hypertrophy" && !isCompound -> minOf(policy.minimumEffortMargin, 1.0)
+            else -> return policy
+        }
+        if (margin == policy.minimumEffortMargin) return policy
+        return policy.copy(
+            id = policy.id + "+goal-" + goal,
+            label = policy.label + if (isCompound) " · strength compound" else " · hypertrophy isolation",
+            minimumEffortMargin = margin,
+        )
+    }
+
     private fun String?.canonicalToken(): String = this
         .orEmpty()
         .trim()
@@ -185,6 +212,7 @@ internal fun buildProgressionExplanationPrompt(
     recentReps: Int,
     trend: String,
     policy: ResolvedProgressionPolicy,
+    weightUnit: String = "kg",
 ): String {
     fun safe(value: String, max: Int): String = value
         .replace(Regex("[\\r\\n\\t]+"), " ")
@@ -198,7 +226,7 @@ internal fun buildProgressionExplanationPrompt(
         ProgressionStrategy.DOUBLE_PROGRESSION -> "Use double progression guardrails."
     }
     return """You are a concise personal trainer AI inside the IronLog workout app.
-${safe(exerciseName, 120)}: recent working set ${recentWeightKg.coerceAtLeast(0.0)} kg × ${recentReps.coerceAtLeast(0)} reps; recorded trend: ${safe(trend, 80)}.
+${safe(exerciseName, 120)}: recent working set ${com.ironlog.app.util.formatWeightFromKg(recentWeightKg.coerceAtLeast(0.0), weightUnit)} × ${recentReps.coerceAtLeast(0)} reps; recorded trend: ${safe(trend, 80)}.
 Resolved policy: ${policy.label}. Policy source: ${policy.source.label}. $effortRule
 Do not invent missing RPE/RIR, technique quality, recovery, set completion, or equipment increments. Do not override the resolved policy.
 In 1–2 sentences explain the next evidence to check and the policy-consistent option. Under 50 words. Plain text only."""

@@ -45,34 +45,34 @@ data class RecoveryCircuit(
     val instructions: String,
 )
 
-private val CIRCUITS = listOf(
+internal val RECOVERY_CIRCUITS = listOf(
     RecoveryCircuit(
         id = "push_basic",
-        name = "Push Circuit",
+        name = "Shoulder mobility",
         category = "Push",
-        exercises = listOf("20 Push-ups", "15 Tricep Dips (chair)", "10 Pike Push-ups"),
-        instructions = "3 rounds, 60 sec rest between rounds.",
+        exercises = listOf("60 sec relaxed shoulder circles", "5 gentle wall slides", "30 sec comfortable chest opening per side"),
+        instructions = "One easy round. Stay in a comfortable range; rest as needed.",
     ),
     RecoveryCircuit(
         id = "pull_basic",
-        name = "Pull Circuit",
+        name = "Back mobility",
         category = "Pull",
-        exercises = listOf("10 Pull-ups (or 15 Inverted Rows)", "12 Chin-ups", "20 Band Pull-Aparts"),
-        instructions = "3 rounds, 90 sec rest between rounds.",
+        exercises = listOf("5 slow cat-cow movements", "5 comfortable seated trunk rotations per side", "30 sec relaxed child’s pose (optional)"),
+        instructions = "One easy round. Skip positions that cause discomfort.",
     ),
     RecoveryCircuit(
         id = "core_basic",
-        name = "Core Circuit",
+        name = "Gentle trunk mobility",
         category = "Core",
-        exercises = listOf("30 Crunches", "20 Leg Raises", "60 sec Plank", "20 Russian Twists"),
-        instructions = "3 rounds, 45 sec rest between rounds.",
+        exercises = listOf("60 sec relaxed diaphragmatic breathing", "5 gentle pelvic tilts", "5 comfortable side bends per side"),
+        instructions = "One easy round. Breathe normally; avoid straining.",
     ),
     RecoveryCircuit(
         id = "fullbody_basic",
-        name = "Full Body Circuit",
+        name = "Easy active recovery",
         category = "Full Body",
-        exercises = listOf("20 Burpees", "20 Squats", "15 Push-ups", "10 Pull-ups", "30 sec Plank"),
-        instructions = "4 rounds, 90 sec rest between rounds.",
+        exercises = listOf("5 min easy walk at conversational pace", "30 sec gentle ankle circles per side", "5 comfortable supported hip circles per side"),
+        instructions = "One easy round. Keep effort light; rest whenever needed.",
     ),
 )
 
@@ -82,6 +82,7 @@ fun RecoveryCircuitSheet(
     onDismiss: () -> Unit,
     onComplete: suspend (circuitId: String) -> RecoveryCircuitResult,
 ) {
+    val c = com.ironlog.app.ui.context.useTheme()
     var selected: RecoveryCircuit? by remember { mutableStateOf(null) }
     var confirmed by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
@@ -92,15 +93,15 @@ fun RecoveryCircuitSheet(
     ModalBottomSheet(
         onDismissRequest = { if (!saving) onDismiss() },
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        containerColor = c.card,
+        contentColor = c.text,
         tonalElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(0.9f)
-                .background(MaterialTheme.colorScheme.surface)
+                .background(c.card)
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -120,47 +121,50 @@ fun RecoveryCircuitSheet(
                     Text(
                         "Recovery Circuit",
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        if (confirmed) "Circuit in progress" else "Choose a short proof session",
+                        if (confirmed) "Circuit in progress" else "Choose gentle movement",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = c.accent,
                         fontWeight = FontWeight.Bold,
                     )
                 }
             }
             Text(
-                "Use this only when a full workout is not practical. Pick a circuit you can perform with clean technique; stop if an exercise causes pain.",
+                "Move gently within a comfortable range. Stop if movement causes pain; these routines are not injury treatment.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = c.subtext,
             )
+
+            Text("XP eligibility: once per current week, only when you are exactly one credited session below your weekly goal. Completing a routine does not guarantee XP.", color = c.subtext)
 
             if (!confirmed) {
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    items(CIRCUITS, key = { it.id }) { circuit ->
+                    items(RECOVERY_CIRCUITS, key = { it.id }) { circuit ->
                         val isSelected = selected?.id == circuit.id
                         OutlinedCard(
                             onClick = { selected = circuit },
                             modifier = Modifier.fillMaxWidth(),
+                            colors = androidx.compose.material3.CardDefaults.outlinedCardColors(containerColor = c.surface, contentColor = c.text),
                             border = if (isSelected)
-                                BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+                                BorderStroke(2.dp, c.accent)
                             else
-                                BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                BorderStroke(1.dp, c.cardBorder),
                         ) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(circuit.name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                                     Text(circuit.category, style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary)
+                                        color = c.accent)
                                 }
                                 circuit.exercises.forEach { ex ->
                                     Text("• $ex", style = MaterialTheme.typography.bodySmall)
                                 }
-                                Text(circuit.instructions, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(circuit.instructions, style = MaterialTheme.typography.labelSmall, color = c.subtext)
                             }
                         }
                     }
@@ -170,6 +174,7 @@ fun RecoveryCircuitSheet(
                     onClick = { if (selected != null) confirmed = true },
                     enabled = selected != null,
                     modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = c.bg),
                 ) {
                     Text("Start Circuit")
                 }
@@ -185,7 +190,7 @@ fun RecoveryCircuitSheet(
                     }
                     item {
                         Text(circuit.instructions, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            color = c.subtext)
                     }
                 }
 
@@ -208,7 +213,7 @@ fun RecoveryCircuitSheet(
                         }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.tertiary),
+                    colors = ButtonDefaults.buttonColors(containerColor = c.accent),
                 ) {
                     Text(if (saving) "Saving…" else "Complete & check proof eligibility")
                 }

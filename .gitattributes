@@ -1,3 +1,9 @@
 # Preserve pinned, unmodified upstream font and license bytes on every OS.
 /web/public/fonts/*.ttf -text
 /web/public/licenses/fonts/*.txt -text -whitespace
+
+# The offline replay manifest verifies exact asset bytes on every platform.
+/app/src/main/assets/replay/** -text -whitespace
+/app/src/androidTest/assets/** -text -whitespace
+/app/src/main/assets/ironlog/atlas/*.bin binary
+/app/src/main/assets/ironlog/anatomy/** -text -whitespace

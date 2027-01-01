@@ -40,13 +40,13 @@ internal val settingsConsoleDestinations = listOf(
         destination = SettingsDestination.NOTIFICATIONS,
         title = "Notifications",
         description = "Workout reminders, milestones, quiet hours and channels",
-        keywords = setOf("reminder", "alert", "milestone", "quiet hours", "time", "channel", "test"),
+        keywords = setOf("reminder", "alert", "milestone", "quiet hours", "time", "channel", "test", "island", "overlay", "rest alert", "dynamic island"),
     ),
     SettingsDestinationSpec(
         destination = SettingsDestination.DATA_PRIVACY,
         title = "Data & Privacy",
         description = "Import, backup, export, privacy and destructive data actions",
-        keywords = setOf("backup", "restore", "import", "export", "csv", "privacy", "delete history", "clear history", "reset pr"),
+        keywords = setOf("health", "connect", "sleep", "hrv", "backup", "restore", "import", "export", "csv", "privacy", "delete history", "clear history", "reset pr"),
     ),
     SettingsDestinationSpec(
         destination = SettingsDestination.ABOUT,

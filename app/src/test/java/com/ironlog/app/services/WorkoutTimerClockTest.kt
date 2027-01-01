@@ -12,9 +12,10 @@ class WorkoutTimerClockTest {
 
     @Test
     fun `notification updater wakes only for rest milestones and completion`() {
-        assertEquals(5_000L, workoutNotificationUpdaterDelayMs(65_000L, 30_000L))
-        assertEquals(15_000L, workoutNotificationUpdaterDelayMs(20_000L, 30_000L))
-        assertEquals(1_000L, workoutNotificationUpdaterDelayMs(5_000L, 30_000L))
+        assertEquals(30_000L, workoutNotificationUpdaterDelayMs(65_000L, 30_000L))
+        assertEquals(17_000L, workoutNotificationUpdaterDelayMs(20_000L, 30_000L))
+        assertEquals(2_000L, workoutNotificationUpdaterDelayMs(5_000L, 30_000L))
+        assertEquals(1_000L, workoutNotificationUpdaterDelayMs(3_000L, 30_000L))
         assertEquals(250L, workoutNotificationUpdaterDelayMs(250L, 30_000L))
     }
 

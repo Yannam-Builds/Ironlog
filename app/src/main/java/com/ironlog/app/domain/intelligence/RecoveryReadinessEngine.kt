@@ -1,8 +1,10 @@
 package com.ironlog.app.domain.intelligence
 
+import com.ironlog.app.data.objectbox.CardioSessionEntity
 import com.ironlog.app.domain.gamification.parseHistoryInstant
 import com.ironlog.app.ui.model.HistoryEntry
 import com.ironlog.app.domain.training.TrainingSetPolicy
+import com.ironlog.app.domain.training.TrackingMode
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.exp
@@ -29,12 +31,17 @@ data class RecoveryScore(
     val scoreOrNull: Int? get() = score.takeIf { hasEvidence }
 }
 
-data class RegionWorkloadEvidence(val workoutId: String, val date: String, val exerciseName: String, val workingSets: Int, val contribution: Double)
+data class RegionWorkloadEvidence(val workoutId: String, val date: String, val exerciseName: String, val workingSets: Int, val contribution: Double,
+    val exerciseRowUid: String = "", val cardioMinutes: Double? = null)
 data class RecoverySnapshot(
     val readiness: Map<String, Double>,
     val workloadEvidence: Map<String, List<RegionWorkloadEvidence>>,
     val painFlags: Set<String>,
     val score: RecoveryScore,
+    val bodyReadiness: Map<String, Double> = emptyMap(),
+    val bodyWorkloadEvidence: Map<String, List<RegionWorkloadEvidence>> = emptyMap(),
+    /** Regions whose modelled recovery was personalised from the user's own logs. */
+    val calibratedRegions: Set<String> = emptySet(),
 )
 
 object RecoveryReadinessEngine {
@@ -47,57 +54,107 @@ object RecoveryReadinessEngine {
         painFlags: Set<String> = emptySet(),
         nowEpochMs: Long = System.currentTimeMillis(),
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): Map<String, Double> = snapshot(history, painFlags, nowEpochMs = nowEpochMs, zoneId = zoneId).readiness
+        cardioSessions: List<CardioSessionEntity> = emptyList(),
+        halfLifeMultipliers: Map<String, Double> = emptyMap(),
+    ): Map<String, Double> = calculateSnapshot(history, coarseRecoveryPainRegions(painFlags), null, nowEpochMs, zoneId, false, cardioSessions, halfLifeMultipliers).readiness
 
     fun snapshot(
         history: List<HistoryEntry>, painFlags: Set<String> = emptySet(),
         manualInput: ManualRecoveryInput? = null,
         nowEpochMs: Long = System.currentTimeMillis(), zoneId: ZoneId = ZoneId.systemDefault(),
+        cardioSessions: List<CardioSessionEntity> = emptyList(),
+        halfLifeMultipliers: Map<String, Double> = emptyMap(),
     ): RecoverySnapshot {
+        val coarse = calculateSnapshot(history, coarseRecoveryPainRegions(painFlags), manualInput, nowEpochMs, zoneId, false, cardioSessions, halfLifeMultipliers)
+        val body = calculateSnapshot(history, bodyRecoveryPainRegions(painFlags), null, nowEpochMs, zoneId, true, cardioSessions)
+        return coarse.copy(bodyReadiness = body.readiness,
+            bodyWorkloadEvidence = body.workloadEvidence,
+            calibratedRegions = cleanMultipliers(halfLifeMultipliers).filterValues { it != 1.0 }.keys
+                .intersect(coarse.workloadEvidence.keys))
+    }
+
+    /** Past points reconstruct workload only; today's point uses exactly today's inputs. */
+    fun trend14(
+        history: List<HistoryEntry>, painFlags: Set<String> = emptySet(),
+        manualInput: ManualRecoveryInput? = null,
+        nowEpochMs: Long = System.currentTimeMillis(), zoneId: ZoneId = ZoneId.systemDefault(),
+        cardioSessions: List<CardioSessionEntity> = emptyList(),
+        halfLifeMultipliers: Map<String, Double> = emptyMap(),
+    ): List<Pair<String, Int?>> {
+        val localNow = Instant.ofEpochMilli(nowEpochMs).atZone(zoneId)
+        return (13 downTo 0).map { daysBack ->
+            val sample = localNow.minusDays(daysBack.toLong())
+            // A trend point uses the overall score. The separate per-muscle projection
+            // would scan the same workouts a second time without affecting that score.
+            sample.toLocalDate().toString() to calculateSnapshot(history,
+                painFlags = if (daysBack == 0) coarseRecoveryPainRegions(painFlags) else emptySet(),
+                manualInput = if (daysBack == 0) manualInput else null,
+                nowEpochMs = sample.toInstant().toEpochMilli(), zoneId = zoneId, body = false,
+                cardioSessions = cardioSessions, halfLifeMultipliers = halfLifeMultipliers).score.scoreOrNull
+        }
+    }
+
+    private fun calculateSnapshot(
+        history: List<HistoryEntry>, painFlags: Set<String>, manualInput: ManualRecoveryInput?,
+        nowEpochMs: Long, zoneId: ZoneId, body: Boolean, cardioSessions: List<CardioSessionEntity>,
+        halfLifeMultipliers: Map<String, Double> = emptyMap(),
+    ): RecoverySnapshot {
+        val personal = if (body) emptyMap() else cleanMultipliers(halfLifeMultipliers)
         val fatigue = linkedMapOf<String, Double>()
+        val knownRegions = linkedSetOf<String>()
         val evidence = linkedMapOf<String, MutableList<RegionWorkloadEvidence>>()
-        history.forEach { w ->
-            val t = parseHistoryInstant(w.date, zoneId)?.toEpochMilli() ?: return@forEach
+        history.forEachIndexed { workoutIndex, w ->
+            val t = parseHistoryInstant(w.date, zoneId)?.toEpochMilli() ?: return@forEachIndexed
             // Future proof is not workload, including timestamps within a clock-skew margin.
-            if (t > nowEpochMs) return@forEach
+            if (t > nowEpochMs) return@forEachIndexed
+            // Legacy/imported rows may have blank IDs. Positional identities remain
+            // deterministic for this snapshot and never collapse separate source rows.
+            val workoutIdentity = w.id.ifBlank { "legacy-workout:$workoutIndex:${w.date}" }
             val hours = ((nowEpochMs - t).coerceAtLeast(0) / 3_600_000.0)
+            if (hours > RecoveryReadinessPolicy.HISTORY_HOURS) {
+                // Retain prior mapped identities as a recovered workload baseline. Old
+                // sessions never contribute dose, decay, or recent exercise evidence.
+                w.exercises.filter { ex -> ex.sets.any { TrainingSetPolicy.isValidWorkingSet(ex, it) } }.forEach { ex ->
+                    knownRegions += (if (body) bodyRecoveryContributions(resolveContribution(ex)) else resolveRegionContribution(ex))
+                        .filterValues { it.isFinite() && it > 0.0 }.keys
+                }
+                return@forEachIndexed
+            }
             val sessionDose = mutableMapOf<String, Double>()
-            var hasFailureWork = false
-            var hasLowerBodyCompound = false
-            w.exercises.forEach { ex ->
+            val failureRegions = mutableSetOf<String>()
+            val lowerCompoundRegions = mutableSetOf<String>()
+            w.exercises.forEachIndexed exerciseLoop@ { exerciseIndex, ex ->
                 val workingSets = ex.sets.filter { TrainingSetPolicy.isValidWorkingSet(ex, it) }
-                if (workingSets.isEmpty()) return@forEach
-                val regionFold = resolveRegionContribution(ex)
-                regionFold.filterValues { it.isFinite() && it > 0.0 }.forEach { (region, fraction) ->
-                    evidence.getOrPut(region) { mutableListOf() }.add(RegionWorkloadEvidence(w.id, w.date, ex.name, workingSets.size, fraction))
+                if (workingSets.isEmpty()) return@exerciseLoop
+                val rowIdentity = ex.id.ifBlank { "legacy-row:$exerciseIndex" }
+                val regionFold = (if (body) bodyRecoveryContributions(resolveContribution(ex)) else resolveRegionContribution(ex)).filterValues { it.isFinite() && it > 0.0 }
+                regionFold.forEach { (region, fraction) ->
+                    evidence.getOrPut(region) { mutableListOf() }.add(RegionWorkloadEvidence(workoutIdentity, w.date, ex.name, workingSets.size, fraction, rowIdentity))
                 }
                 val exerciseFactor = exerciseRecoveryFactor(ex)
-                if (exerciseFactor > 1.08 && regionFold.containsKey("Legs")) hasLowerBodyCompound = true
+                if (exerciseFactor > 1.08 && (regionFold.containsKey("Legs") || (body && regionFold.keys.any { BODY_RECOVERY_GROUPS[it] == "Legs" }))) lowerCompoundRegions += regionFold.keys
                 workingSets.forEach { set ->
-                    val setFactor = setRecoveryFactor(set)
-                    if (set.type.equals("failure", true) || (set.rir != null && set.rir <= 0.0) || (set.rpe != null && set.rpe >= 10.0)) {
-                        hasFailureWork = true
-                    }
+                    val setFactor = setRecoveryFactor(ex, set)
+                    if (isFailure(set)) failureRegions += regionFold.keys
                     regionFold.forEach { (region, fraction) ->
                         sessionDose[region] = (sessionDose[region] ?: 0.0) + fraction * setFactor * exerciseFactor
                     }
                 }
             }
-            if (sessionDose.isEmpty()) return@forEach
-
-            val totalDose = sessionDose.values.sum()
-            val halfLifeHours = (18.0 *
-                (1.0 + if (hasFailureWork) 0.28 else 0.0) *
-                (1.0 + if (hasLowerBodyCompound) 0.12 else 0.0) *
-                (1.0 + (totalDose / 24.0).coerceIn(0.0, 0.30)))
-                .coerceIn(16.0, 36.0)
-            // Two-phase approximation: acute metabolic/neuromuscular fatigue clears faster,
-            // while the slower component represents damage/remodelling. This is still an
-            // estimate, but better matches observed 24–72 h recovery than one decay constant.
-            val timeRemaining = 0.35 * exp(-ln(2.0) * hours / 8.0) +
-                0.65 * exp(-ln(2.0) * hours / halfLifeHours)
+            if (sessionDose.isEmpty()) return@forEachIndexed
 
             sessionDose.forEach { (region, dose) ->
+                // This map estimates local workload. Unrelated regions must not change its
+                // decay. Systemic wellness remains a separate, reported check-in input.
+                val halfLifeHours = (18.0 *
+                    (1.0 + if (region in failureRegions) 0.28 else 0.0) *
+                    (1.0 + if (region in lowerCompoundRegions) 0.12 else 0.0) *
+                    (1.0 + (dose / 24.0).coerceIn(0.0, 0.30)))
+                    .coerceIn(16.0, 36.0) * (personal[region] ?: 1.0)
+                // Fast/slow mathematical components, not measurements of physiological
+                // systems. Weights and half-lives are unvalidated product heuristics.
+                val timeRemaining = 0.35 * exp(-ln(2.0) * hours / 8.0) +
+                    0.65 * exp(-ln(2.0) * hours / halfLifeHours)
                 // Saturating dose response prevents a single huge/imported session from
                 // pinning a muscle at zero, while retaining extra fatigue from high volume.
                 val initialDeficit = 1.0 - exp(-dose / 3.5)
@@ -107,10 +164,39 @@ object RecoveryReadinessEngine {
                 fatigue[region] = 1.0 - (1.0 - prior) * (1.0 - remainingDeficit)
             }
         }
-        val base = fatigue.mapValues { (_, deficit) -> (1.0 - deficit).coerceIn(0.05, 1.0) }
-        val validPain = painFlags.intersect(RECOVERY_REGIONS.toSet())
+        cardioSessions.forEachIndexed { index, session ->
+            if (session.status != "COMPLETED") return@forEachIndexed
+            val cardioModel = cardioRecoveryModel(session.sport) ?: return@forEachIndexed
+            val ended = session.endedAtEpochMs ?: return@forEachIndexed
+            val started = session.startedAtEpochMs ?: return@forEachIndexed
+            if (started > ended || ended > nowEpochMs || ended <= 0L) return@forEachIndexed
+            val hours = (nowEpochMs - ended) / 3_600_000.0
+            // Duration and distance are alternative workload proxies, not measured intensity.
+            // Never infer effort/heart rate or turn paused elapsed time into active work.
+            val minutes = session.activeDurationMs.coerceIn(0L, ended - started) / 60_000.0
+            val distance = session.distanceMeters.takeIf { it.isFinite() && it > 0 } ?: 0.0
+            val dose = maxOf(minutes / cardioModel.minutesPerDose, cardioModel.metersPerDose?.let { distance / it } ?: 0.0).coerceIn(0.0, 20.0)
+            if (dose <= 0.0) return@forEachIndexed
+            val regions = cardioModel.regions(body)
+            if (hours > RecoveryReadinessPolicy.HISTORY_HOURS) {
+                knownRegions += regions.keys
+                return@forEachIndexed
+            }
+            val identity = "cardio:" + session.uid.ifBlank { "legacy:$index:$ended" }
+            regions.forEach { (region, fraction) ->
+                val deficit = (1.0 - exp(-dose * fraction / 3.5)) * exp(-ln(2.0) * hours / cardioModel.halfLifeHours)
+                fatigue[region] = 1.0 - (1.0 - (fatigue[region] ?: 0.0)) * (1.0 - deficit)
+                evidence.getOrPut(region) { mutableListOf() }.add(RegionWorkloadEvidence(identity, Instant.ofEpochMilli(ended).toString(),
+                    cardioModel.label, 0, fraction, cardioMinutes = minutes))
+            }
+        }
+        val base = knownRegions.associateWith { 1.0 } + fatigue.mapValues { (_, deficit) -> (1.0 - deficit).coerceIn(0.05, 1.0) }
+        val validPain = painFlags.intersect(if (body) BODY_RECOVERY_GROUPS.keys else RECOVERY_REGIONS.toSet())
         val readiness = base + validPain.associateWith { 0.0 }
-        val scored = score(readiness, manualInput, nowEpochMs)
+        val computedScore = score(readiness, manualInput, nowEpochMs)
+        val scored = if (evidence.isEmpty() && knownRegions.isNotEmpty()) computedScore.copy(
+            explanation = "No mapped workload in the last 14 days. Previously trained regions use a recovered workload baseline; this is not a measurement of your present recovery."
+        ) else computedScore
         val finalScore = if (validPain.isEmpty()) scored else scored.copy(
             state = "pain flagged", explanation = "Pain flagged in ${validPain.sorted().joinToString()}. Avoid painful movements; this estimate is not medical clearance.",
         )
@@ -132,8 +218,15 @@ object RecoveryReadinessEngine {
         return mapOf(key to 1.0)
     }
 
-    private fun setRecoveryFactor(set: com.ironlog.app.ui.model.HistoryExerciseSet): Double {
-        val inferredRir = set.rir ?: set.rpe?.let { 10.0 - it }
+    private fun isFailure(set: com.ironlog.app.ui.model.HistoryExerciseSet): Boolean =
+        set.toFailure || set.type.equals("failure", true) || set.rir == 0.0 || set.rpe == 10.0
+
+    private fun setRecoveryFactor(
+        exercise: com.ironlog.app.ui.model.HistoryExercise,
+        set: com.ironlog.app.ui.model.HistoryExerciseSet,
+    ): Double {
+        // Failure type/flag and RIR 0/RPE 10 describe the same effort evidence.
+        val inferredRir = if (isFailure(set)) 0.0 else set.rir ?: set.rpe?.let { 10.0 - it }
         val effort = when {
             inferredRir == null -> 0.90
             inferredRir <= 0.0 -> 1.28
@@ -143,12 +236,15 @@ object RecoveryReadinessEngine {
             else -> 0.80
         }
         val type = when (set.type.lowercase()) {
-            "failure" -> 1.18
             "drop", "dropset" -> 1.14
             "amrap" -> 1.10
             else -> 1.0
         }
-        val longSet = if (set.reps >= 12.0) 1.05 else 1.0
+        val mode = TrainingSetPolicy.tracking(exercise)
+        val repetitionBased = mode in setOf(TrackingMode.LOAD_REPS, TrackingMode.BODYWEIGHT_REPS,
+            TrackingMode.ADDED_LOAD_REPS, TrackingMode.ASSISTED_REPS) ||
+            (mode == TrackingMode.UNKNOWN && exercise.trackingType.isNullOrBlank() && !TrainingSetPolicy.isCardio(exercise))
+        val longSet = if (repetitionBased && set.reps >= 12.0) 1.05 else 1.0
         return (effort * type * longSet).coerceIn(0.65, 1.55)
     }
 
@@ -166,6 +262,10 @@ object RecoveryReadinessEngine {
         }
     }
 
+    private fun cleanMultipliers(raw: Map<String, Double>): Map<String, Double> = raw
+        .filterValues { it.isFinite() }
+        .mapValues { it.value.coerceIn(ReadinessCalibrationEngine.MIN, ReadinessCalibrationEngine.MAX) }
+
     private fun scoreFromManualInput(input: ManualRecoveryInput?, nowEpochMs: Long): Int? {
         if (input == null) return null
         if (input.soreness == 0 && input.sleepQuality == 0 && input.energy == 0) return null
@@ -173,13 +273,17 @@ object RecoveryReadinessEngine {
         if (input.recordedAt <= 0L || input.recordedAt > nowEpochMs + 5 * 60_000L ||
             nowEpochMs - input.recordedAt > 48 * 3600_000L) return null
         
+        // Value to weight. Sleep counts half: a few short nights mainly dent compound-lift
+        // force, and single-joint strength is largely unaffected, so it nudges rather than leads.
         val signals = buildList {
-            if (input.soreness in 1..5) add(1.0 - (input.soreness - 1) / 4.0)
-            if (input.sleepQuality in 1..5) add((input.sleepQuality - 1) / 4.0)
-            if (input.energy in 1..5) add((input.energy - 1) / 4.0)
+            if (input.soreness in 1..5) add((1.0 - (input.soreness - 1) / 4.0) to 1.0)
+            if (input.sleepQuality in 1..5) add(((input.sleepQuality - 1) / 4.0) to 0.5)
+            if (input.energy in 1..5) add(((input.energy - 1) / 4.0) to 1.0)
         }
         if (signals.isEmpty()) return null
-        val centeredWellness = signals.average() - 0.5
+        val weighted = signals.sumOf { it.first * it.second } / signals.sumOf { it.second }
+        val sleepOnly = signals.size == 1 && input.sleepQuality in 1..5
+        val centeredWellness = (weighted - 0.5) * if (sleepOnly) 0.5 else 1.0
         return (centeredWellness * 30.0).roundToInt().coerceIn(-15, 15)
     }
 
@@ -202,7 +306,7 @@ object RecoveryReadinessEngine {
         val manualOffset = scoreFromManualInput(manualInput, nowEpochMs)
         val s = (baseScore + (manualOffset ?: 0)).coerceIn(1, 99)
         
-        val state = if (s >= 85) "ready" else if (s >= 60) "recovering" else "fatigued"
+        val state = RecoveryReadinessPolicy.state(s)
         val explanation = if (manualOffset == null) {
             limitingRegion?.let { "Estimate led by $it workload, effort and time since training." }
                 ?: "Not enough recent training data for a high-confidence estimate."

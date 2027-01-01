@@ -10,18 +10,18 @@ object VolumeInterpretationEngine {
         if (volumeLandmarks.isEmpty()) return "Log workouts to see volume interpretation."
 
         // Muscles outside optimal range first
-        if (volumeLandmarks.values.all { it.sets == 0 }) return "No mapped working-set exposure this week yet. Follow your plan; an incomplete week is not a deficit."
+        if (volumeLandmarks.values.all { it.referenceSets == 0.0 }) return "No mapped working-set exposure this week yet. Follow your plan; an incomplete week is not a deficit."
         val outOfRange = volumeLandmarks.filter { it.value.status != "optimal" }
         val optimal   = volumeLandmarks.filter { it.value.status == "optimal" }
 
         val parts = mutableListOf<String>()
         outOfRange.forEach { (muscle, lm) ->
             val verb = if (lm.status == "low") "below the reference band so far" else "above the reference band"
-            parts += "$muscle is $verb (${lm.sets} weighted set equivalents)"
+            parts += "$muscle is $verb (${java.lang.String.format(java.util.Locale.US, "%.1f", lm.referenceSets)} reference sets)"
         }
         when {
             optimal.size == volumeLandmarks.size ->
-                parts += "All groups are in the weighted-exposure reference bands"
+                parts += "All groups are in the reference-set bands"
             optimal.isNotEmpty() ->
                 parts += "${optimal.keys.joinToString(", ")} ${if (optimal.size == 1) "is" else "are"} in range"
         }

@@ -88,6 +88,6 @@ class ProgressPhotoStorage(
     }.getOrNull()
 
     private companion object {
-        val GENERATED_PHOTO_NAME = Regex("(?:photo_(?:[0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|progress_[0-9]{8}_[0-9]{6})\\.jpg")
+        val GENERATED_PHOTO_NAME = Regex("(?:photo_(?:[0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|progress_(?:[0-9]{8}_[0-9]{6}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))\\.jpg")
     }
 }

@@ -1,5 +1,8 @@
 ﻿package com.ironlog.app.ui.screens.plans
 
+import android.content.ClipData
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
 import android.content.Context
@@ -19,9 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -53,6 +54,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -82,8 +84,8 @@ private val DURATION_OPTIONS = listOf("45", "60", "75", "90", "120", "150")
 @Composable
 fun AIPlanScreen(planRepo: PlanRepository = PlanRepository(), onBack: () -> Unit = {}) {
     val c = useTheme()
-    val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val settingsRepo = remember { SettingsRepository() }
     val bodyMeasurementRepo = remember { BodyMeasurementRepository() }
@@ -93,8 +95,8 @@ fun AIPlanScreen(planRepo: PlanRepository = PlanRepository(), onBack: () -> Unit
     val appState by appVm.state.collectAsStateWithLifecycle()
     val cloudSettings = appState.settings
     val credentialRevision by CloudAiKeyStore.revision.collectAsStateWithLifecycle()
-    val cloudApiKey = remember(credentialRevision, cloudSettings.cloudAiProviderPreset) {
-        CloudAiKeyStore.load(context, cloudSettings.cloudAiProviderPreset)
+    val cloudApiKey = remember(credentialRevision, cloudSettings.cloudAiProviderPreset, cloudSettings.cloudAiBaseUrl) {
+        CloudAiKeyStore.load(context, cloudSettings.cloudAiProviderPreset, cloudSettings.cloudAiBaseUrl)
     }
     val cloudConfigured = cloudApiKey.isNotBlank()
         && cloudSettings.cloudAiBaseUrl.isNotBlank()
@@ -112,7 +114,7 @@ fun AIPlanScreen(planRepo: PlanRepository = PlanRepository(), onBack: () -> Unit
         }
     }
 
-    var daysPerWeek by remember { mutableStateOf(4) }
+    var daysPerWeek by remember { mutableIntStateOf(4) }
     var goalOption by remember { mutableStateOf("Hypertrophy") }
     var customGoal by remember { mutableStateOf("") }
     var sessionDuration by remember { mutableStateOf("60") }
@@ -128,9 +130,10 @@ fun AIPlanScreen(planRepo: PlanRepository = PlanRepository(), onBack: () -> Unit
     var pickingReviewName by remember { mutableStateOf<String?>(null) }
     var smartNotes by remember { mutableStateOf<List<String>>(emptyList()) }
     var missingConfigs by remember { mutableStateOf<Map<String, Pair<String, String>>>(emptyMap()) } // map of Name -> (Muscle, Equipment)
-    var autoAddedCount by remember { mutableStateOf(0) }
+    var autoAddedCount by remember { mutableIntStateOf(0) }
 
     var loading by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
     var alertConfig by remember { mutableStateOf<AlertData?>(null) }
     var promptShared by remember { mutableStateOf(false) }
     var libraryShared by remember { mutableStateOf(false) }
@@ -161,62 +164,7 @@ Format: `Exercise Name | Primary Muscle | Equipment | Category | Tracking Type |
         val g = if (goalOption == "Custom") customGoal.trim().ifEmpty { "general fitness" } else goalOption
         val eqList = if (equipment.isNotEmpty()) equipment.joinToString(", ") else "Barbell, Dumbbell, Cable, Machine"
         val cardioNote = if (cardioEverySession) "Include 10-15 min low-intensity cardio only if it fits the plan. Do not mark it as a warmup." else "No dedicated cardio needed."
-        editablePrompt = """
-You are a professional strength & conditioning coach. Create a ${daysPerWeek}-day-per-week training plan optimised for ${g}. Each session should be around ${sessionDuration} minutes. ${cardioNote}
-
-AVAILABLE EQUIPMENT: ${eqList}
-
-OUTPUT RULES - read carefully:
-1. Respond ONLY with a single JSON object. No markdown code fences, no prose, no comments.
-2. The JSON must match this exact schema:
-
-{
-  "version": 1,
-  "type": "ironlog_plan",
-  "exportedAt": "<ISO timestamp>",
-  "plan": {
-    "name": "<plan name>",
-    "days": [
-      {
-        "name": "<day label e.g. Push / Pull / Legs A>",
-        "color": "<hex color e.g. #FF4500>",
-        "exercises": [
-          {
-            "exerciseName": "<name - from library OR a new exercise you invent>",
-            "primaryMuscle": "<muscle group - required if exercise is NOT in the library>",
-            "secondaryMuscles": ["<secondary muscle group names - optional, include for new exercises>"],
-            "equipment": "<equipment type - required if exercise is NOT in the library>",
-            "category": "<strength | cardio | stretching - required if exercise is NOT in the library>",
-            "trackingType": "<weight_reps | reps_only | duration | distance | weight_duration - optional, include for new exercises>",
-            "movementPattern": "<hinge | squat | push | pull | carry | lunge | rotation | isolation | conditioning - optional, include for new exercises>",
-            "difficulty": "<beginner | intermediate | advanced | expert - optional, include for new exercises>",
-            "isBodyweight": <true | false - optional, set true only for bodyweight exercises>,
-            "sets": <number>,
-            "reps": "<rep range e.g. 8-12>",
-            "restSeconds": <seconds between sets>,
-            "supersetGroup": null,
-            "isWarmup": false,
-            "notes": ""
-          }
-        ]
-      }
-    ]
-  }
-}
-
-3. Prefer exercise names from the compact exercise catalog provided below. If no suitable exercise exists, invent a clear descriptive name and MUST include primaryMuscle, secondaryMuscles, equipment, category, trackingType, movementPattern, difficulty, and isBodyweight so Ironlog can add it to the exercise library.
-4. Include 4-7 exercises per day. Do not add warmup exercises or warmup sets. Every exercise must use "isWarmup": false.
-5. Use these day colors: Push #FF4500, Pull #0080FF, Legs #00C170, Upper #A020F0, Full Body #FF8C00, other days use #888888.
-6. restSeconds: compound lifts 120-180s, isolation 60-90s.
-7. Valid primaryMuscle values: Chest, Back, Shoulders, Biceps, Triceps, Quads, Hamstrings, Glutes, Calves, Core, Forearms, Traps, Cardio.
-8. Valid equipment values: Barbell, Dumbbell, Cable, Machine, Bodyweight, Band, Kettlebell, Other.
-9. For ${g} training: prefer movementPatterns that match the goal (e.g. hinge/squat/push/pull compounds for Strength, higher isolation volume for Hypertrophy, mixed patterns for General Fitness).
-
-Compact exercise catalog:
-$exerciseCatalogMarkdown
-
-Generate the plan now. Output ONLY the JSON object.
-""".trimIndent()
+        editablePrompt = buildAiPlanPrompt(daysPerWeek, g, sessionDuration, cardioNote, eqList, exerciseCatalogMarkdown)
         step = Step.PROMPT
     }
 
@@ -288,16 +236,7 @@ Generate the plan now. Output ONLY the JSON object.
                     }
                     else -> {}
                 }
-                parsedExs.add(PlanExerciseInput(
-                    exerciseId = matched?.id,
-                    name = exName,
-                    sets = ex.optInt("sets", 3),
-                    reps = ex.optString("reps", "10"),
-                    restSeconds = ex.optInt("restSeconds", 90),
-                    supersetGroup = if (ex.isNull("supersetGroup")) null else ex.optString("supersetGroup").takeIf { it.isNotBlank() },
-                    isWarmup = false,
-                    notes = ex.optString("notes", "")
-                ))
+                parsedExs.add(parseAiPlanExercise(ex, matched?.id))
             }
             parsedDays.add(FullPlanDay(
                 name = d.optString("name", "Day"),
@@ -346,16 +285,7 @@ Generate the plan now. Output ONLY the JSON object.
                             if (!reWarnings.contains(exName)) reWarnings.add(exName)
                         }
                     }
-                    parsedExs.add(PlanExerciseInput(
-                        exerciseId = matched?.id,
-                        name = exName,
-                        sets = ex.optInt("sets", 3),
-                        reps = ex.optString("reps", "10"),
-                        restSeconds = ex.optInt("restSeconds", 90),
-                        supersetGroup = if (ex.isNull("supersetGroup")) null else ex.optString("supersetGroup").takeIf { it.isNotBlank() },
-                        isWarmup = false,
-                        notes = ex.optString("notes", "")
-                    ))
+                    parsedExs.add(parseAiPlanExercise(ex, matched?.id))
                 }
                 reParsedDays.add(FullPlanDay(
                     name = d.optString("name", "Day"),
@@ -395,21 +325,21 @@ Generate the plan now. Output ONLY the JSON object.
         contentPadding = PaddingValues(top = 16.dp, bottom = 80.dp),
         verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(16.dp)
     ) {
-        item { ScreenHeader(title = "AI PLAN CREATOR", onBack = onBack) }
+        item { ScreenHeader(title = "AI plan creator", onBack = onBack) }
         if (step == Step.INTRO) {
             item {
                 Column(Modifier.fillMaxWidth().background(c.card, RoundedCornerShape(18.dp)).appPadding(20.dp), verticalArrangement = appSpacedBy(14.dp)) {
-                    Text("CREATE PLAN WITH AI", color = c.text, fontWeight = FontWeight.Black, fontSize = IronLogType.title.fontSize.sp, letterSpacing = 1.5.sp)
+                    Text("Create plan with AI", color = c.text, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.title.fontSize.sp, letterSpacing = 0.sp)
                     Text("Use any AI assistant (Claude, ChatGPT, Gemini) to build a custom training plan - then import it directly into IronLog.", color = c.subtext, fontSize = IronLogType.body.fontSize.sp)
                     listOf("Answer a few questions about your goals", "Copy the tailored prompt to your AI app", "Share the exercise library file", "Paste the AI response back & import").forEachIndexed { i, txt ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = appSpacedBy(12.dp)) {
                             Box(Modifier.size(26.dp).background(c.accentSoft, RoundedCornerShape(13.dp)).border(1.dp, c.accentBorder, RoundedCornerShape(13.dp)), contentAlignment = Alignment.Center) {
-                                Text("${i + 1}", color = c.accent, fontWeight = FontWeight.Black, fontSize = IronLogType.meta.fontSize.sp)
+                                Text("${i + 1}", color = c.accent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.meta.fontSize.sp)
                             }
                             Text(txt, color = c.text, fontSize = IronLogType.body.fontSize.sp, modifier = Modifier.weight(1f))
                         }
                     }
-                    Button(onClick = { step = Step.QUIZ }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("GET STARTED") }
+                    Button(onClick = { step = Step.QUIZ }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Get started") }
                 }
             }
         }
@@ -417,17 +347,17 @@ Generate the plan now. Output ONLY the JSON object.
         if (step == Step.QUIZ) {
             item {
                 Column(Modifier.fillMaxWidth().background(c.card, RoundedCornerShape(18.dp)).appPadding(20.dp), verticalArrangement = appSpacedBy(14.dp)) {
-                    Surface(color = c.accentSoft, shape = RoundedCornerShape(999.dp)) { Text("STEP 1 OF 4", color = c.accent, fontWeight = FontWeight.Black, fontSize = IronLogType.eyebrow.fontSize.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) }
-                    Text("PLAN DETAILS", color = c.text, fontWeight = FontWeight.Black, fontSize = IronLogType.title.fontSize.sp, letterSpacing = 1.5.sp)
+                    Surface(color = c.accentSoft, shape = RoundedCornerShape(999.dp)) { Text("Step 1 of 4", color = c.accent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.eyebrow.fontSize.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) }
+                    Text("Plan details", color = c.text, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.title.fontSize.sp, letterSpacing = 0.sp)
                     
-                    Text("DAYS PER WEEK", color = c.muted, fontWeight = FontWeight.Black, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 1.5.sp)
+                    Text("Days per week", color = c.muted, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 0.sp)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedButton(onClick = { daysPerWeek = maxOf(1, daysPerWeek - 1) }) { Text("-", color = c.text) }
-                        Text(daysPerWeek.toString(), color = c.text, fontWeight = FontWeight.Black, fontSize = IronLogType.title.fontSize.sp, modifier = Modifier.padding(horizontal = 20.dp))
+                        Text(daysPerWeek.toString(), color = c.text, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.title.fontSize.sp, modifier = Modifier.padding(horizontal = 20.dp))
                         OutlinedButton(onClick = { daysPerWeek = minOf(7, daysPerWeek + 1) }) { Text("+", color = c.text) }
                     }
 
-                    Text("GOAL", color = c.muted, fontWeight = FontWeight.Black, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 1.5.sp)
+                    Text("Goal", color = c.muted, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 0.sp)
                     @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(horizontalArrangement = appSpacedBy(8.dp), verticalArrangement = appSpacedBy(8.dp)) {
                         GOAL_OPTIONS.forEach { opt ->
@@ -438,7 +368,7 @@ Generate the plan now. Output ONLY the JSON object.
                         OutlinedTextField(value = customGoal, onValueChange = { customGoal = it }, placeholder = { Text("Describe your goal...") }, modifier = Modifier.fillMaxWidth())
                     }
 
-                    Text("SESSION LENGTH", color = c.muted, fontWeight = FontWeight.Black, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 1.5.sp)
+                    Text("Session length", color = c.muted, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 0.sp)
                     @OptIn(ExperimentalLayoutApi::class)
                     FlowRow(horizontalArrangement = appSpacedBy(8.dp), verticalArrangement = appSpacedBy(8.dp)) {
                         DURATION_OPTIONS.forEach { opt ->
@@ -448,7 +378,7 @@ Generate the plan now. Output ONLY the JSON object.
 
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column {
-                            Text("CARDIO EVERY SESSION", color = c.muted, fontWeight = FontWeight.Black, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 1.5.sp)
+                            Text("Cardio every session", color = c.muted, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 0.sp)
                             Text("Include optional short cardio", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
                         }
                             IronLogSwitch(checked = cardioEverySession, onCheckedChange = { cardioEverySession = it })
@@ -499,6 +429,7 @@ Generate the plan now. Output ONLY the JSON object.
                                         step = Step.QUIZ
                                         return@launch
                                     }
+                                    pastedJson = json
                                     val (ok, error) = withContext(Dispatchers.IO) { doParsePlan(json, allExercises) }
                                     if (ok && parsedPlan != null) {
                                         step = Step.PREVIEW
@@ -511,7 +442,7 @@ Generate the plan now. Output ONLY the JSON object.
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = c.accent),
                         ) {
-                            Text("CREATE WITH CLOUD AI ?", color = c.textOnAccent)
+                            Text("Create with cloud AI", color = c.textOnAccent)
                         }
                     }
                 }
@@ -540,8 +471,8 @@ Generate the plan now. Output ONLY the JSON object.
         if (step == Step.PROMPT) {
             item {
                 Column(Modifier.fillMaxWidth().background(c.card, RoundedCornerShape(18.dp)).padding(20.dp), verticalArrangement = appSpacedBy(14.dp)) {
-                    Surface(color = c.accentSoft, shape = RoundedCornerShape(999.dp)) { Text("STEP 2 OF 4", color = c.accent, fontWeight = FontWeight.Black, fontSize = IronLogType.eyebrow.fontSize.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) }
-                    Text("REVIEW PROMPT", color = c.text, fontWeight = FontWeight.Black, fontSize = IronLogType.title.fontSize.sp, letterSpacing = 1.5.sp)
+                    Surface(color = c.accentSoft, shape = RoundedCornerShape(999.dp)) { Text("Step 2 of 4", color = c.accent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.eyebrow.fontSize.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) }
+                    Text("Review prompt", color = c.text, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.title.fontSize.sp, letterSpacing = 0.sp)
                     OutlinedTextField(
                         value = editablePrompt,
                         onValueChange = { editablePrompt = it },
@@ -549,10 +480,13 @@ Generate the plan now. Output ONLY the JSON object.
                                     textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = IronLogType.meta.fontSize.sp, color = c.text)
                     )
                     Button(onClick = {
-                        clipboard.setText(AnnotatedString(editablePrompt))
-                        ShareService.sharePlainText(context, "IronLog AI Plan Prompt", editablePrompt)
-                        promptShared = true
-                    }, modifier = Modifier.fillMaxWidth()) { Text("SHARE PROMPT") }
+                        val prompt = editablePrompt
+                        scope.launch {
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("IronLog AI Plan Prompt", prompt)))
+                            ShareService.sharePlainText(context, "IronLog AI Plan Prompt", prompt)
+                            promptShared = true
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Share prompt") }
                     
                     if (promptShared) {
                         Text("Prompt shared - proceed to step 3", color = c.accent, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Bold)
@@ -566,8 +500,8 @@ Generate the plan now. Output ONLY the JSON object.
         if (step == Step.LIBRARY) {
             item {
                 Column(Modifier.fillMaxWidth().background(c.card, RoundedCornerShape(18.dp)).appPadding(20.dp), verticalArrangement = appSpacedBy(14.dp)) {
-                    Surface(color = c.accentSoft, shape = RoundedCornerShape(999.dp)) { Text("STEP 3 OF 4", color = c.accent, fontWeight = FontWeight.Black, fontSize = IronLogType.eyebrow.fontSize.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) }
-                    Text("SHARE EXERCISE CATALOG", color = c.text, fontWeight = FontWeight.Black, fontSize = IronLogType.title.fontSize.sp, letterSpacing = 1.5.sp)
+                    Surface(color = c.accentSoft, shape = RoundedCornerShape(999.dp)) { Text("Step 3 of 4", color = c.accent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.eyebrow.fontSize.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) }
+                    Text("Share exercise catalog", color = c.text, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.title.fontSize.sp, letterSpacing = 0.sp)
                     Text("Share your exercise catalog as a compact Markdown file. The AI should use this list for names and metadata.", color = c.subtext, fontSize = IronLogType.body.fontSize.sp)
                     
                     if (equipment.isNotEmpty()) {
@@ -614,8 +548,8 @@ Generate the plan now. Output ONLY the JSON object.
         if (step == Step.PASTE) {
             item {
                 Column(Modifier.fillMaxWidth().background(c.card, RoundedCornerShape(18.dp)).padding(20.dp), verticalArrangement = appSpacedBy(14.dp)) {
-                    Surface(color = c.accentSoft, shape = RoundedCornerShape(999.dp)) { Text("STEP 4 OF 4", color = c.accent, fontWeight = FontWeight.Black, fontSize = IronLogType.eyebrow.fontSize.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) }
-                    Text("PASTE AI RESPONSE", color = c.text, fontWeight = FontWeight.Black, fontSize = IronLogType.title.fontSize.sp, letterSpacing = 1.5.sp)
+                    Surface(color = c.accentSoft, shape = RoundedCornerShape(999.dp)) { Text("Step 4 of 4", color = c.accent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.eyebrow.fontSize.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) }
+                    Text("Paste AI response", color = c.text, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.title.fontSize.sp, letterSpacing = 0.sp)
                     
                     OutlinedTextField(
                         value = pastedJson,
@@ -652,10 +586,10 @@ Generate the plan now. Output ONLY the JSON object.
             val pPlan = parsedPlan!!
             item {
                 Column(Modifier.fillMaxWidth().background(c.card, RoundedCornerShape(18.dp)).appPadding(20.dp), verticalArrangement = appSpacedBy(14.dp)) {
-                    Text("PLAN PREVIEW", color = c.text, fontWeight = FontWeight.Black, fontSize = IronLogType.title.fontSize.sp, letterSpacing = 1.5.sp)
+                    Text("Plan preview", color = c.text, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.title.fontSize.sp, letterSpacing = 0.sp)
                     
                     Column(Modifier.fillMaxWidth().background(c.accentSoft, RoundedCornerShape(12.dp)).border(1.dp, c.accentBorder, RoundedCornerShape(12.dp)).appPadding(14.dp)) {
-                        Text(pPlan.name ?: "Plan", color = c.accent, fontWeight = FontWeight.Black, fontSize = IronLogType.section.fontSize.sp)
+                        Text(pPlan.name ?: "Plan", color = c.accent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.section.fontSize.sp)
                         Text("${pPlan.days.size} days / ${pPlan.days.sumOf { it.exercises.size }} exercises", color = c.accent, fontWeight = FontWeight.Bold, fontSize = IronLogType.meta.fontSize.sp)
                     }
 
@@ -667,7 +601,7 @@ Generate the plan now. Output ONLY the JSON object.
                             modifier = Modifier.fillMaxWidth().background(c.accentSoft, RoundedCornerShape(12.dp)).border(1.dp, c.accentBorder, RoundedCornerShape(12.dp)).appPadding(12.dp),
                             verticalArrangement = appSpacedBy(6.dp),
                         ) {
-                            Text("SMART PLAN ADJUSTMENTS", color = c.accent, fontWeight = FontWeight.ExtraBold, fontSize = IronLogType.meta.fontSize.sp)
+                            Text("Smart plan adjustments", color = c.accent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.meta.fontSize.sp)
                             smartNotes.forEach { note ->
                                 Text("• $note", color = c.text, fontSize = IronLogType.meta.fontSize.sp)
                             }
@@ -676,19 +610,19 @@ Generate the plan now. Output ONLY the JSON object.
 
                     if (parseWarnings.isNotEmpty()) {
                         Column(Modifier.fillMaxWidth().background(c.warning.copy(alpha = 0.07f), RoundedCornerShape(18.dp)).border(1.dp, c.warning.copy(alpha = 0.33f), RoundedCornerShape(18.dp)).appPadding(14.dp), verticalArrangement = appSpacedBy(10.dp)) {
-                            Text("${parseWarnings.size} exercise(s) not in library - configure to add", color = c.accent, fontWeight = FontWeight.ExtraBold, fontSize = IronLogType.meta.fontSize.sp)
+                            Text("${parseWarnings.size} exercise(s) not in library - configure to add", color = c.accent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.meta.fontSize.sp)
                             parseWarnings.forEach { name ->
                                 val cfg = missingConfigs[name] ?: ("" to "Other")
                                 Column(Modifier.fillMaxWidth().border(1.dp, c.warning.copy(alpha = 0.20f), RoundedCornerShape(12.dp)).appPadding(10.dp)) {
-                                    Text(name, color = c.accent, fontWeight = FontWeight.ExtraBold, fontSize = IronLogType.body.fontSize.sp)
-                                    Text("PRIMARY MUSCLE", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
+                                    Text(name, color = c.accent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.body.fontSize.sp)
+                                    Text("Primary muscle", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
                                     @OptIn(ExperimentalLayoutApi::class)
                                     FlowRow(horizontalArrangement = appSpacedBy(6.dp)) {
                                         MUSCLE_OPTIONS.forEach { m ->
                                             FilterChip(selected = cfg.first == m, onClick = { missingConfigs = missingConfigs.toMutableMap().apply { this[name] = m to cfg.second } }, label = { Text(m) })
                                         }
                                     }
-                                    Text("EQUIPMENT", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight.Black, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                                    Text("Equipment", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
                                     @OptIn(ExperimentalLayoutApi::class)
                                     FlowRow(horizontalArrangement = appSpacedBy(6.dp)) {
                                         EQUIP_OPTIONS.forEach { eq ->
@@ -710,13 +644,15 @@ Generate the plan now. Output ONLY the JSON object.
                                             val c = missingConfigs[n]!!
                                             try { exerciseRepo.createCustomExercise(CreateExerciseInput(name = n, primaryMuscle = c.first, equipment = c.second, category = "strength")) } catch(e: Exception){}
                                         }
-                                        val (ok, _) = doParsePlan(pastedJson, exerciseRepo.getExercisesSnapshot())
-                                        withContext(Dispatchers.Main) { if (ok) { /* updated */ } }
+                                        val (ok, error) = doParsePlan(pastedJson, exerciseRepo.getExercisesSnapshot())
+                                        withContext(Dispatchers.Main) {
+                                            if (!ok) alertConfig = AlertData("Re-match failed", error ?: "Could not re-match the plan.")
+                                        }
                                     } finally {
                                         loading = false
                                     }
                                 }
-                            }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = Color.Black)) { Text("ADD TO LIBRARY & RE-MATCH") }
+                            }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = c.accent, contentColor = Color.Black)) { Text("Add to library and match again") }
                         }
                     }
                     if (parseNeedsReview.isNotEmpty()) {
@@ -724,7 +660,7 @@ Generate the plan now. Output ONLY the JSON object.
                             modifier = Modifier.fillMaxWidth().background(c.warning.copy(alpha = 0.08f), RoundedCornerShape(18.dp)).border(1.dp, c.warning.copy(alpha = 0.35f), RoundedCornerShape(18.dp)).appPadding(14.dp),
                             verticalArrangement = appSpacedBy(8.dp),
                         ) {
-                            Text("NEEDS REVIEW (${parseNeedsReview.size})", color = c.warning, fontWeight = FontWeight.ExtraBold, fontSize = IronLogType.meta.fontSize.sp)
+                            Text("NEEDS REVIEW (${parseNeedsReview.size})", color = c.warning, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.meta.fontSize.sp)
                             Text("These matches are ambiguous and were not auto-linked.", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
                             parseNeedsReview.entries.forEach { (name, meta) ->
                                 val selectedId = manualReviewResolution[name]
@@ -743,13 +679,13 @@ Generate the plan now. Output ONLY the JSON object.
                                             Button(onClick = {
                                                 manualReviewResolution = manualReviewResolution.toMutableMap().also { it[name] = meta.suggestedId }
                                                 parseNeedsReview = parseNeedsReview.toMutableMap().also { it.remove(name) }
-                                            }) { Text("USE SUGGESTED") }
+                                            }) { Text("Use suggested") }
                                         }
-                                        OutlinedButton(onClick = { pickingReviewName = name }) { Text("PICK MATCH") }
+                                        OutlinedButton(onClick = { pickingReviewName = name }) { Text("Pick match") }
                                         if (selectedId != null) {
                                             TextButton(onClick = {
                                                 manualReviewResolution = manualReviewResolution.toMutableMap().also { it.remove(name) }
-                                            }) { Text("CLEAR") }
+                                            }) { Text("Clear") }
                                         }
                                     }
                                 }
@@ -761,7 +697,7 @@ Generate the plan now. Output ONLY the JSON object.
                     pPlan.days.forEach { day ->
                         Column(Modifier.fillMaxWidth().border(1.dp, c.faint, RoundedCornerShape(18.dp))) {
                             Row(Modifier.fillMaxWidth().appPadding(14.dp, 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text(day.name ?: "Day", color = c.text, fontWeight = FontWeight.Black, fontSize = IronLogType.body.fontSize.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text(day.name ?: "Day", color = c.text, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.body.fontSize.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                 Text("${day.exercises.size} ex", color = c.muted, fontWeight = FontWeight.Bold, fontSize = IronLogType.meta.fontSize.sp)
                             }
                             day.exercises.forEachIndexed { idx, ex ->
@@ -776,7 +712,9 @@ Generate the plan now. Output ONLY the JSON object.
 
                     val unresolvedReviewNames = parseNeedsReview.keys.filter { manualReviewResolution[it].isNullOrBlank() }
                     val canImport = parseWarnings.isEmpty() && unresolvedReviewNames.isEmpty()
-                    Button(onClick = {
+                    Button(onClick = importPlan@{
+                        if (importing) return@importPlan
+                        importing = true
                         val resolvedPlan = pPlan.copy(
                             days = pPlan.days.map { day ->
                                 day.copy(
@@ -788,22 +726,24 @@ Generate the plan now. Output ONLY the JSON object.
                                 )
                             }
                         )
-                        scope.launch(Dispatchers.IO) {
+                        scope.launch {
                             try {
-                                planRepo.importFullPlan(resolvedPlan)
-                                withContext(Dispatchers.Main) {
-                                    alertConfig = AlertData("Plan imported!", "\"${resolvedPlan.name}\" has been added to your plans.", "Done", onBack)
-                                }
+                                withContext(Dispatchers.IO) { planRepo.importFullPlan(resolvedPlan) }
+                                alertConfig = AlertData("Plan imported!", "\"${resolvedPlan.name}\" has been added to your plans.", "Done", onBack)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
                             } catch (e: Exception) {
-                                withContext(Dispatchers.Main) { alertConfig = AlertData("Import failed", e.message ?: "Unknown error") }
+                                alertConfig = AlertData("Import failed", e.message ?: "Unknown error")
+                            } finally {
+                                importing = false
                             }
                         }
-                    }, enabled = canImport, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("IMPORT TO PLANS") }
+                    }, enabled = canImport && !importing, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text(if (importing) "IMPORTING PLAN…" else "IMPORT TO PLANS") }
                     if (!canImport) {
                         Text("Import is locked until unresolved and review-required exercises are resolved.", color = c.warning, fontSize = IronLogType.meta.fontSize.sp)
                     }
                     
-                    OutlinedButton(onClick = { step = Step.PASTE }, modifier = Modifier.fillMaxWidth()) { Text("<- BACK TO PASTE") }
+                    OutlinedButton(onClick = { step = Step.PASTE }, enabled = !importing, modifier = Modifier.fillMaxWidth()) { Text("<- BACK TO PASTE") }
                 }
             }
         }
@@ -843,7 +783,7 @@ Generate the plan now. Output ONLY the JSON object.
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { pickingReviewName = null }) { Text("CLOSE") }
+                    TextButton(onClick = { pickingReviewName = null }) { Text("Close") }
                 }
             )
         }

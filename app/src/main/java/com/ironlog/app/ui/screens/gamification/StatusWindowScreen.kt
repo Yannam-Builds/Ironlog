@@ -288,11 +288,11 @@ private fun GradeBadgeSection(
                 modifier = Modifier.size(88.dp),
             )
             Column(Modifier.weight(1f), verticalArrangement = appSpacedBy(4.dp)) {
-                Text("CURRENT GRADE", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Current grade", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("$rank · Level $level", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold, color = rankColor)
                 Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(
-                    "Integrity ${(integrityScore * 100).toInt()}%  ·  Open achievement atlas",
+                    "90-day integrity ${(integrityScore * 100).toInt()}% · Open achievement atlas",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -303,7 +303,7 @@ private fun GradeBadgeSection(
 
 @Composable
 private fun XpProgressSection(totalXp: Long, xpInLevel: Long, xpForNextLevel: Long, level: Int) {
-    val fraction = if (xpForNextLevel > 0) (xpInLevel.toFloat() / xpForNextLevel.toFloat()) else 0f
+    val fraction = if (level >= 100) 1f else if (xpForNextLevel > 0) (xpInLevel.toFloat() / xpForNextLevel.toFloat()) else 0f
     val animatedFraction by animateFloatAsState(
         targetValue = fraction.coerceIn(0f, 1f),
         animationSpec = tween(800),
@@ -312,7 +312,7 @@ private fun XpProgressSection(totalXp: Long, xpInLevel: Long, xpForNextLevel: Lo
     Column {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("XP - $totalXp all-time", style = MaterialTheme.typography.labelMedium)
-            Text("$xpInLevel / $xpForNextLevel", style = MaterialTheme.typography.labelMedium)
+            Text(if (level >= 100) "Level 100" else "$xpInLevel / $xpForNextLevel", style = MaterialTheme.typography.labelMedium)
         }
         Spacer(Modifier.height(appGapDp(4.dp)))
         LinearProgressIndicator(
@@ -323,7 +323,7 @@ private fun XpProgressSection(totalXp: Long, xpInLevel: Long, xpForNextLevel: Lo
                 .clip(RoundedCornerShape(5.dp)),
         )
         Text(
-            "Next level: ${level + 1}",
+            if (level >= 100) "Max level reached" else "Next level: ${level + 1}",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.align(Alignment.End),
@@ -369,6 +369,8 @@ private fun XpLogRow(log: XpLogEntry) {
         )
         Column(Modifier.weight(1f), verticalArrangement = appSpacedBy(3.dp)) {
             Text(log.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+            Text(com.ironlog.app.ui.viewmodel.ledgerEventDateLabel(log.occurredAt),
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 log.detail,
                 style = MaterialTheme.typography.bodySmall,
@@ -425,10 +427,10 @@ private fun StreakSection(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = !recoveryCompleted, onClick = onRecoveryCircuitTap),
+                    .clickable(onClick = onRecoveryCircuitTap),
             ) {
                 Text(
-                    if (recoveryCompleted) "Recovery proof saved" else "Open Recovery Circuit",
+                    if (recoveryCompleted) "View Recovery Circuit · proof saved" else "Open Recovery Circuit",
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.labelLarge,
@@ -638,13 +640,15 @@ private fun GradeBrowserDialog(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         ) {
             Column(
-                modifier = Modifier.appPadding(18.dp).verticalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxSize().appPadding(18.dp),
                 verticalArrangement = appSpacedBy(14.dp),
             ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Achievement Atlas", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("Achievement Atlas", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     TextButton(onClick = onDismiss) { Text("Close") }
                 }
+                Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = appSpacedBy(14.dp)) {
                 Text(
                     "Swipe sideways to inspect every grade and app badge.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -662,7 +666,7 @@ private fun GradeBrowserDialog(
                             border = BorderStroke(1.dp, if (unlocked) accent.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
                         ) {
                             Column(
-                                modifier = Modifier.appPadding(16.dp),
+                                modifier = Modifier.fillMaxWidth().appPadding(16.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = appSpacedBy(10.dp),
                             ) {
@@ -686,8 +690,11 @@ private fun GradeBrowserDialog(
                                 GradeRequirement("Verified sessions", grade.minVerifiedSessions)
                                 GradeRequirement("Qualifying weeks", grade.minQualifyingWeeks)
                                 GradeRequirement("Training tenure", "${grade.minTenureDays} days")
-                                if (grade.ordinal >= IronGrade.OBSIDIAN.ordinal) {
-                                    GradeRequirement("Integrity", "88%+")
+                                com.ironlog.app.domain.gamification.gradeMinimumIntegrity(grade)?.let { minimum ->
+                                    GradeRequirement("Integrity", "${(minimum * 100).toInt()}%+")
+                                }
+                                com.ironlog.app.domain.gamification.gradeMinimumBalance(grade)?.let { minimum ->
+                                    GradeRequirement("Balanced signals", "$minimum+")
                                 }
                                 if (grade.ordinal >= IronGrade.APEX.ordinal) {
                                     GradeRequirement("Discipline window", "4+ years")
@@ -713,7 +720,7 @@ private fun GradeBrowserDialog(
                             ),
                         ) {
                             Column(
-                                modifier = Modifier.appPadding(16.dp),
+                                modifier = Modifier.fillMaxWidth().appPadding(16.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = appSpacedBy(8.dp),
                             ) {
@@ -728,7 +735,8 @@ private fun GradeBrowserDialog(
                                     color = badgeTierColor(badge.tier),
                                     fontWeight = FontWeight.Black,
                                 )
-                                Text(badge.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(badge.title, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Text(
                                     if (unlocked) "Unlocked" else "Locked",
                                     color = if (unlocked) c.success else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -737,12 +745,15 @@ private fun GradeBrowserDialog(
                                 )
                                 Text(
                                     badge.description,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    textAlign = TextAlign.Center,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
                     }
+                }
                 }
             }
         }

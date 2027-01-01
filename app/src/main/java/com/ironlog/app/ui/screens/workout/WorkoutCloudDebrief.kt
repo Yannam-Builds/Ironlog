@@ -11,7 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ironlog.app.ui.components.CloudSummaryHost
+import com.ironlog.app.ui.components.rememberCloudSummary
 import com.ironlog.app.ui.context.useTheme
 import com.ironlog.app.ui.theme.Text
 import com.ironlog.app.ui.theme.appPadding
@@ -26,11 +26,11 @@ internal fun WorkoutCloudDebrief(
 ) {
     if (intelligenceMode != "cloud_ai" || !configured) return
     val c = useTheme()
-    val summary = CloudSummaryHost(true, requestKey, load)
+    val summary = rememberCloudSummary(true, requestKey, load)
     Surface(modifier = Modifier.fillMaxWidth(), color = c.surface, shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, c.cardBorder)) {
         Column(Modifier.appPadding(12.dp), verticalArrangement = appSpacedBy(6.dp)) {
-            Text("AI SESSION DEBRIEF", color = c.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text("AI session debrief", color = c.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Text(when {
                 summary.loading -> "Preparing your debrief…"
                 summary.text != null -> summary.text

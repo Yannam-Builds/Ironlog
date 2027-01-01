@@ -30,7 +30,31 @@ data class WidgetVisualInputs(
     val isRecoveryDay: Boolean,
     val hasRecentNewPb: Boolean,
     val returnedAfterGap: Boolean,
+    val scheduledWorkoutPassed: Boolean = false,
 )
+
+data class WidgetWorkoutTiming(
+    val minutesUntilWorkout: Int? = null,
+    val scheduledWorkoutHour: Int? = null,
+    val scheduledWorkoutPassed: Boolean = false,
+)
+
+fun widgetWorkoutTiming(
+    now: LocalDateTime,
+    selectedDayIndices: Set<Int>,
+    reminderMinutes: Int,
+    enabled: Boolean,
+    todayCompleted: Boolean,
+): WidgetWorkoutTiming {
+    if (!enabled || todayCompleted || now.dayOfWeek.value - 1 !in selectedDayIndices) return WidgetWorkoutTiming()
+    val appointment = now.toLocalDate().atStartOfDay().plusMinutes(reminderMinutes.coerceIn(0, 1439).toLong())
+    val passed = now.isAfter(appointment)
+    return WidgetWorkoutTiming(
+        minutesUntilWorkout = if (passed) null else ChronoUnit.MINUTES.between(now, appointment).toInt(),
+        scheduledWorkoutHour = reminderMinutes.coerceIn(0, 1439) / 60,
+        scheduledWorkoutPassed = passed,
+    )
+}
 
 fun buildWeeklyCompletion(
     workoutDates: Set<LocalDate>,
@@ -74,7 +98,7 @@ fun resolveWidgetVisualState(inputs: WidgetVisualInputs): WidgetVisualState {
     }
 
     if (inputs.isAtRisk) return WidgetVisualState.AT_RISK
-    if (inputs.streakDays > 0 && (inputs.scheduledWorkoutHour ?: 24) < 12) {
+    if (inputs.streakDays > 0 && inputs.scheduledWorkoutPassed && (inputs.scheduledWorkoutHour ?: 24) < 12) {
         return WidgetVisualState.NO_EXCUSES
     }
     return WidgetVisualState.ACTIVE_STREAK

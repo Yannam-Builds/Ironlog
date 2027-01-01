@@ -2,6 +2,7 @@ package com.ironlog.app.domain.intelligence
 
 import android.content.Context
 import android.os.Build
+import kotlinx.coroutines.CancellationException
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
 import com.google.ai.edge.aicore.DownloadConfig
@@ -48,6 +49,8 @@ internal class AicoreNanoRuntime(context: Context) : NanoRuntime {
         lastAvailabilityError =
             "${error::class.simpleName}(code=${error.errorCode}): ${error.message}"
         mapAvailabilityError(error)
+    } catch (error: CancellationException) {
+        throw error
     } catch (error: Throwable) {
         lastAvailabilityError = "${error::class.simpleName}: ${error.message.orEmpty()}"
         NanoAvailability.UNSUPPORTED
@@ -62,18 +65,6 @@ internal class AicoreNanoRuntime(context: Context) : NanoRuntime {
         model().generateContent(prompt).text?.trim()
 
     private fun mapAvailabilityError(error: GenerativeAIException): NanoAvailability {
-        val message = error.message.orEmpty()
-        return when {
-            // AICore service cannot be bound, so this device does not expose the runtime.
-            error.errorCode in listOf(601, 602, 603, 604, 605) -> NanoAvailability.UNSUPPORTED
-
-            // AICore is installed but Google has not deployed the required Gemini Nano feature.
-            message.contains("LLM feature not found", ignoreCase = true) ||
-                message.contains("NOT_AVAILABLE", ignoreCase = true) ->
-                NanoAvailability.NEEDS_SYSTEM_UPDATE
-
-            message.contains("downloading", ignoreCase = true) -> NanoAvailability.NEEDS_DOWNLOAD
-            else -> NanoAvailability.NEEDS_SYSTEM_UPDATE
-        }
+        return NanoAvailabilityPolicy.fromError(error.errorCode, error.message.orEmpty())
     }
 }

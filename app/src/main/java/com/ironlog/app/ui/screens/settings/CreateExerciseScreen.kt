@@ -36,7 +36,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +72,8 @@ private val TRACKING_OPTIONS = listOf(
     TrackingOption("weight_reps",  "Weight × Reps"),
     TrackingOption("bodyweight",   "Bodyweight"),
     TrackingOption("duration",     "Duration"),
+    TrackingOption("duration_distance", "Duration + Distance"),
+    TrackingOption("duration_weight", "Duration + Weight"),
 )
 private val MOVEMENT_PATTERN_OPTIONS = listOf(
     "Push", "Pull", "Hinge", "Squat", "Carry", "Rotation", "Isolation",
@@ -80,11 +84,14 @@ private val DIFFICULTY_OPTIONS = listOf("beginner", "intermediate", "advanced", 
 @Composable
 fun CreateExerciseScreen(
     initialName: String = "",
-    repo: ExerciseRepository = ExerciseRepository(),
+    repo: ExerciseRepository? = null,
+    exerciseId: String? = null,
     onSaved: () -> Unit = {},
     onBack: (() -> Unit)? = null,
 ) {
     val c = useTheme()
+    val context = LocalContext.current
+    val exerciseRepo = repo ?: remember(context.applicationContext) { ExerciseRepository(context.applicationContext) }
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(initialName) }
     var primaryMuscle by remember { mutableStateOf(MUSCLE_OPTIONS.first()) }
@@ -98,13 +105,34 @@ fun CreateExerciseScreen(
     var showCopyFrom by remember { mutableStateOf(false) }
     var copySearch by remember { mutableStateOf("") }
 
-    LaunchedEffect(Unit) { allExercises = repo.getExercisesSnapshot() }
+    var loading by remember { mutableStateOf(exerciseId != null) }
+    var saving by remember { mutableStateOf(false) }
+    LaunchedEffect(exerciseRepo, exerciseId) {
+        runCatching {
+            allExercises = exerciseRepo.getExercisesSnapshot()
+            if (exerciseId != null) {
+                val existing = allExercises.firstOrNull { it.id == exerciseId && it.isCustom }
+                    ?: error("Custom exercise could not be loaded.")
+                name = existing.name
+                primaryMuscle = existing.primaryMuscle.orEmpty()
+                equipment = existing.equipment
+                trackingType = if (existing.isBodyweight && existing.trackingType == "weight_reps") "bodyweight" else existing.trackingType
+                movementPattern = existing.movementPattern
+                difficulty = existing.difficulty
+                secondaryMuscles = existing.secondaryMuscles.toSet()
+            }
+            loading = false
+        }.onFailure {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            error = it.message ?: "Could not load exercises"
+        }
+    }
 
     Column(
         Modifier
             .fillMaxSize()
             .background(c.bg)
-            .statusBarsPadding(),
+            .settingsToolInsets(),
     ) {
         // ── Top bar ──────────────────────────────────────────────────────────
         Row(
@@ -120,7 +148,7 @@ fun CreateExerciseScreen(
                 }
             }
             Text(
-                "Create Exercise",
+                if (exerciseId == null) "Create Exercise" else "Edit Exercise",
                 color = c.text,
                 fontWeight = FontWeight.Bold,
                 fontSize = IronLogType.section.fontSize.sp,
@@ -160,7 +188,7 @@ fun CreateExerciseScreen(
                                     Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            name = ex.name
+                                            name = customExerciseCopyName(ex.name)
                                             val matchedMuscle = MUSCLE_OPTIONS.firstOrNull { m -> m.equals(ex.primaryMuscle, ignoreCase = true) }
                                             if (matchedMuscle != null) primaryMuscle = matchedMuscle
                                             val matchedEquip = EQUIPMENT_OPTIONS.firstOrNull { e -> e.equals(ex.equipment, ignoreCase = true) }
@@ -171,6 +199,7 @@ fun CreateExerciseScreen(
                                             movementPattern = matchedMove
                                             val matchedDiff = DIFFICULTY_OPTIONS.firstOrNull { d -> d.equals(ex.difficulty, ignoreCase = true) }
                                             difficulty = matchedDiff
+                                            secondaryMuscles = ex.secondaryMuscles.toSet()
                                             showCopyFrom = false
                                         }
                                         .appPadding(vertical = 12.dp),
@@ -197,7 +226,7 @@ fun CreateExerciseScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = appSpacedBy(20.dp),
+            verticalArrangement = appSpacedBy(settingsPageSectionGap),
         ) {
             // Name
             OutlinedTextField(
@@ -309,34 +338,37 @@ fun CreateExerciseScreen(
             // Save button
             Button(
                 onClick = {
+                    saving = true
                     scope.launch {
                         runCatching {
-                            repo.createCustomExercise(
-                                CreateExerciseInput(
+                            val input = CreateExerciseInput(
                                     name = name.trim(),
                                     primaryMuscle = primaryMuscle,
                                     equipment = equipment,
                                     category = "strength",
                                     trackingType = trackingType,
+                                    isBodyweight = trackingType == "bodyweight",
                                     movementPattern = movementPattern,
                                     difficulty = difficulty,
-                                    secondaryMuscles = secondaryMuscles.toList().takeIf { it.isNotEmpty() },
+                                    secondaryMuscles = secondaryMuscles.filter { !it.equals(primaryMuscle, ignoreCase = true) },
                                 )
-                            )
+                            if (exerciseId == null) exerciseRepo.createCustomExercise(input)
+                            else exerciseRepo.updateCustomExercise(exerciseId, input)
                         }.onSuccess {
                             onSaved()
                         }.onFailure {
-                            error = it.message ?: "Could not create exercise"
+                            if (it is kotlinx.coroutines.CancellationException) throw it
+                            error = it.message ?: "Could not save exercise"
                         }
+                        saving = false
                     }
                 },
-                enabled = name.trim().isNotBlank(),
+                enabled = name.trim().isNotBlank() && !loading && !saving,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("SAVE EXERCISE", fontWeight = FontWeight.Bold)
+                Text("Save exercise", fontWeight = FontWeight.Bold)
             }
 
-            Spacer(Modifier.navigationBarsPadding())
         }
     }
 }
@@ -360,9 +392,11 @@ private fun SelectChip(label: String, selected: Boolean, onClick: () -> Unit) {
             .border(1.dp, if (selected) c.accentBorder else c.faint, RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
+            textAlign = TextAlign.Center,
             color = if (selected) c.accent else c.subtext,
             fontSize = IronLogType.body.fontSize.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
@@ -371,3 +405,5 @@ private fun SelectChip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 
+
+internal fun customExerciseCopyName(name: String): String = name.removeSuffix(" (Custom)") + " (Custom)"

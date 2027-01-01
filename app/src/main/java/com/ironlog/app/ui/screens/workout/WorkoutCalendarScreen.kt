@@ -17,6 +17,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -92,21 +94,27 @@ fun WorkoutCalendarScreen(
     weightUnit: String = "kg",
     onBack: () -> Unit = {},
     onLogHistorical: (dateKey: String) -> Unit = {},
+    onOpenCardioActivity: (String) -> Unit = {},
 ) {
     val colors = useTheme()
     val nowMillis by rememberPresentationTime()
     val zoneId = ZoneId.systemDefault()
     val now = Instant.ofEpochMilli(nowMillis)
+    val cardioHistory by com.ironlog.app.ui.screens.cardio.rememberCardioHistory()
+    val cardioByDate = remember(cardioHistory.activities, zoneId) {
+        cardioHistory.activities.groupBy { it.session.startedAt?.timestampEpochMs?.let { at -> Instant.ofEpochMilli(at).atZone(zoneId).toLocalDate().toString() } }
+    }
     val todayDate = now.atZone(zoneId).toLocalDate()
     val today = remember(todayDate, zoneId) { java.util.GregorianCalendar.from(todayDate.atStartOfDay(zoneId)) }
     var viewYear by remember { mutableIntStateOf(today.get(Calendar.YEAR)) }
     var viewMonth by remember { mutableIntStateOf(today.get(Calendar.MONTH)) }
-    var selectedSession by remember { mutableStateOf<HistoryEntry?>(null) }
+    var selectedSession by androidx.compose.runtime.saveable.rememberSaveable(stateSaver = com.ironlog.app.ui.screens.history.HistoryEditSelectionSaver) { mutableStateOf<HistoryEntry?>(null) }
     // Week view state — weekOffset 0 = current week, -1 = last week, etc.
     var showWeekView by remember { mutableStateOf(false) }
     var weekOffset by remember { mutableIntStateOf(0) }
 
     var addForDate by remember { mutableStateOf<String?>(null) }
+    val agendaBringIntoView = remember { BringIntoViewRequester() }
 
     val sessionsByDate = remember(history, zoneId) { calendarSessionsByLocalDate(history, zoneId) }
     val streak = remember(history, now, zoneId) { getCalendarStreakCount(history, now, zoneId) }
@@ -117,6 +125,10 @@ fun WorkoutCalendarScreen(
         }
     }
     val monthTotalVolume = remember(monthSessions) { monthSessions.sumOf { calcSessionVolume(it) } }
+    val monthCardioCount = remember(cardioByDate, viewYear, viewMonth) {
+        val prefix = String.format(Locale.ROOT, "%04d-%02d-", viewYear, viewMonth + 1)
+        cardioByDate.filterKeys { it?.startsWith(prefix) == true }.values.sumOf { it.size }
+    }
     // GAP-19: ISO week Mon=0..Sun=6; Calendar.DAY_OF_WEEK is Sun=1..Sat=7, so Mon=(dow-2+7)%7
     val firstDayOfWeek = remember(viewYear, viewMonth) {
         val dow = Calendar.getInstance().apply { set(viewYear, viewMonth, 1) }.get(Calendar.DAY_OF_WEEK)
@@ -143,13 +155,18 @@ fun WorkoutCalendarScreen(
         val weekKeys = weekDays.map { fmt.format(it.time) }.toSet()
         weekKeys.flatMap { sessionsByDate[it].orEmpty() }.sortedBy { parseHistoryInstant(it.date, zoneId) }
     }
+    val weekCardio = remember(cardioByDate, weekDays) {
+        weekDays.flatMap { cardioByDate[fmt.format(it.time)].orEmpty() }.sortedBy { it.session.startedAt?.timestampEpochMs }
+    }
 
-    fun prevMonth() { if (viewMonth == 0) { viewMonth = 11; viewYear -= 1 } else viewMonth -= 1 }
-    fun nextMonth() { if (viewMonth == 11) { viewMonth = 0; viewYear += 1 } else viewMonth += 1 }
+    fun prevMonth() { addForDate = null; if (viewMonth == 0) { viewMonth = 11; viewYear -= 1 } else viewMonth -= 1 }
+    fun nextMonth() { addForDate = null; if (viewMonth == 11) { viewMonth = 0; viewYear += 1 } else viewMonth += 1 }
     fun dayKey(day: Int) = "%04d-%02d-%02d".format(viewYear, viewMonth + 1, day)
 
     Column(Modifier.fillMaxSize().background(colors.bg).statusBarsPadding().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 100.dp)) {
-        ScreenHeader(title = "CALENDAR", onBack = onBack)
+        ScreenHeader(title = "Calendar", onBack = onBack)
+        Text("R · Run    B · Bike    ● · Strength", color = colors.muted, fontSize = 12.sp)
+        cardioHistory.error?.let { Text(it, color = colors.danger) }
 
         // View toggle: Month | Week
         Row(
@@ -187,11 +204,11 @@ fun WorkoutCalendarScreen(
         Row(horizontalArrangement = appSpacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             StatCard("STREAK", streak.toString(), Modifier.weight(1f))
             if (showWeekView) {
-                StatCard("THIS WEEK", weekSessions.size.toString(), Modifier.weight(1f))
+                StatCard("THIS WEEK", (weekSessions.size + weekCardio.size).toString(), Modifier.weight(1f))
                 val wVol = toDisplayVolume(weekSessions.sumOf { calcSessionVolume(it) }, weightUnit)
                 StatCard("VOLUME ($weightUnit)", if (wVol >= 1000) "%.1fk".format(wVol / 1000.0) else wVol.toString(), Modifier.weight(1f))
             } else {
-                StatCard("THIS MONTH", monthSessions.size.toString(), Modifier.weight(1f))
+                StatCard("THIS MONTH", (monthSessions.size + monthCardioCount).toString(), Modifier.weight(1f))
                 val displayVol = toDisplayVolume(monthTotalVolume, weightUnit)
                 StatCard("VOLUME ($weightUnit)", if (displayVol >= 1000) "%.1fk".format(displayVol / 1000.0) else displayVol.toString(), Modifier.weight(1f))
             }
@@ -219,6 +236,7 @@ fun WorkoutCalendarScreen(
                     weekDays.forEach { cal ->
                         val key = fmt.format(cal.time)
                         val sessions = sessionsByDate[key].orEmpty()
+                        val outdoor = cardioByDate[key].orEmpty()
                         val isToday = key == todayKey
                         val isPast = key <= todayKey   // includes today (can log on today)
                         val isFuture = key > todayKey
@@ -226,7 +244,7 @@ fun WorkoutCalendarScreen(
                             Modifier.weight(1f).height(56.dp).padding(2.dp)
                                 .background(if (isToday) colors.accentSoft else colors.surface, RoundedCornerShape(10.dp))
                                 .border(1.dp, when {
-                                    sessions.isNotEmpty() -> colors.accent
+                                    sessions.isNotEmpty() || outdoor.isNotEmpty() -> colors.accent
                                     !isFuture -> colors.cardBorder
                                     else -> colors.faint
                                 }, RoundedCornerShape(10.dp))
@@ -246,6 +264,7 @@ fun WorkoutCalendarScreen(
                                 Text(cal.get(Calendar.DAY_OF_MONTH).toString(),
                                     color = if (isFuture) colors.muted else colors.text,
                                     fontSize = IronLogType.body.fontSize.sp)
+                                if (outdoor.isNotEmpty()) Text(outdoor.map { it.session.sport.shortLabel }.distinct().joinToString(" "), color = colors.accent, fontSize = 10.sp)
                                 // GAP-06: session count badge
                                 if (sessions.isNotEmpty()) {
                                     if (sessions.size > 1) {
@@ -269,10 +288,10 @@ fun WorkoutCalendarScreen(
                 }
             }
             // Agenda list for the week
-            if (weekSessions.isNotEmpty()) {
+            if (weekSessions.isNotEmpty() || weekCardio.isNotEmpty()) {
                 Spacer(Modifier.height(appGapDp(16.dp)))
                 Text(
-                    "SESSIONS",
+                    "Sessions",
                     color = colors.muted,
                     fontSize = IronLogType.eyebrow.fontSize.sp,
                     fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
@@ -307,6 +326,10 @@ fun WorkoutCalendarScreen(
                     }
                     Spacer(Modifier.height(appGapDp(8.dp)))
                 }
+                weekCardio.forEach { activity ->
+                    com.ironlog.app.ui.screens.cardio.CardioHistoryCard(activity, onOpenCardioActivity)
+                    Spacer(Modifier.height(appGapDp(8.dp)))
+                }
             } else {
                 Spacer(Modifier.height(appGapDp(24.dp)))
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -332,14 +355,15 @@ fun WorkoutCalendarScreen(
                         row.forEach { day ->
                             val key = day?.let { dayKey(it) }
                             val sessions = key?.let { sessionsByDate[it] }.orEmpty()
+                            val outdoor = key?.let { cardioByDate[it] }.orEmpty()
                             val isToday = key == todayKey
                             val isFuture = key != null && key > todayKey
                             val isPast = key != null && !isFuture
                             Box(
                                 Modifier.weight(1f).height(48.dp).padding(2.dp)
-                                    .background(if (isToday) colors.accentSoft else colors.surface, RoundedCornerShape(10.dp))
+                                    .background(if (isToday || key == addForDate) colors.accentSoft else colors.surface, RoundedCornerShape(10.dp))
                                     .border(1.dp, when {
-                                        sessions.isNotEmpty() -> colors.accent
+                                        key == addForDate || sessions.isNotEmpty() || outdoor.isNotEmpty() -> colors.accent
                                         isPast -> colors.cardBorder
                                         else -> colors.faint
                                     }, RoundedCornerShape(10.dp))
@@ -361,6 +385,7 @@ fun WorkoutCalendarScreen(
                                         Text(day.toString(),
                                             color = if (isFuture) colors.muted else colors.text,
                                             fontSize = IronLogType.body.fontSize.sp)
+                                        if (outdoor.isNotEmpty()) Text(outdoor.map { it.session.sport.shortLabel }.distinct().joinToString(" "), color = colors.accent, fontSize = 10.sp)
                                         if (sessions.isNotEmpty()) {
                                             if (sessions.size > 1) {
                                                 Box(
@@ -381,133 +406,49 @@ fun WorkoutCalendarScreen(
                 }
             }
         }
-    }
-    selectedSession?.let { session ->
-        SessionDetailDialog(session = session, weightUnit = weightUnit, onDismiss = { selectedSession = null })
-    }
-
     addForDate?.let { dateKey ->
+        LaunchedEffect(dateKey) {
+            withFrameNanos { }
+            agendaBringIntoView.bringIntoView()
+        }
         val sessions = sessionsByDate[dateKey].orEmpty()
-        AlertDialog(
-            onDismissRequest = { addForDate = null },
-            title = { Text(dateKey, color = colors.text) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = appSpacedBy(8.dp)) {
-                    Text("Recorded sessions", color = colors.subtext)
-                    if (sessions.isEmpty()) Text("No workout recorded yet.", color = colors.muted)
+        val outdoor = cardioByDate[dateKey].orEmpty()
+        Spacer(Modifier.height(appGapDp(16.dp)))
+        Column(Modifier.fillMaxWidth().background(colors.card, RoundedCornerShape(IronLogRadius.lg.dp))
+            .bringIntoViewRequester(agendaBringIntoView)
+            .appPadding(16.dp), verticalArrangement = appSpacedBy(8.dp)) {
+                    Text(runCatching { java.time.LocalDate.parse(dateKey).format(
+                        java.time.format.DateTimeFormatter.ofPattern("EEEE, d MMMM")) }.getOrDefault(dateKey),
+                        color = colors.text, fontWeight = FontWeight.Bold)
+                    if (sessions.isEmpty() && outdoor.isEmpty()) Text("No activity recorded yet.", color = colors.muted)
+                    outdoor.forEach { activity ->
+                        com.ironlog.app.ui.screens.cardio.CardioHistoryCard(activity, onOpenCardioActivity)
+                    }
                     sessions.forEach { session ->
-                        TextButton(onClick = { addForDate = null; selectedSession = session },
+                        TextButton(onClick = { selectedSession = session },
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                             Text("${parseHistoryInstant(session.date, zoneId)?.atZone(zoneId)?.toLocalTime()?.withSecond(0)?.withNano(0)} · ${session.name}", color = colors.text)
                         }
                     }
-                }
-            },
-            confirmButton = { TextButton(onClick = { addForDate = null; onLogHistorical(dateKey) }) { Text("Log workout") } },
-            dismissButton = { TextButton(onClick = { addForDate = null }) { Text("Cancel") } },
-            containerColor = colors.card,
+                    TextButton(onClick = { onLogHistorical(dateKey) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Log workout") }
+        }
+    }
+    }
+    selectedSession?.let { session ->
+        com.ironlog.app.ui.screens.history.HistoricalWorkoutEntryHost(
+            initialDate = session.date.take(10), weightUnit = weightUnit, editingEntry = session,
+            onDismiss = { selectedSession = null },
         )
     }
 }
 
-@Composable
-private fun SessionDetailDialog(session: HistoryEntry, weightUnit: String, onDismiss: () -> Unit) {
-    val c = useTheme()
-    val volume = calcSessionVolume(session)
-    val displayVol = toDisplayVolume(volume, weightUnit)
-    val volStr = if (displayVol >= 1000) "%.1fk".format(displayVol / 1000.0) else displayVol.toString()
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth(0.92f)
-                .clip(RoundedCornerShape(IronLogRadius.xl.dp))
-                .background(c.card)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            // Header
-            Column(Modifier.fillMaxWidth().appPadding(horizontal = 20.dp, vertical = 16.dp)) {
-                Text(
-                    session.name.uppercase(),
-                    color = c.accent,
-                    fontWeight = FontWeight(IronLogType.section.fontWeight),
-                    fontSize = IronLogType.section.fontSize.sp,
-                    letterSpacing = 0.5.sp,
-                )
-                Text(
-                    formatDateLong(session.date),
-                    color = c.subtext,
-                    fontSize = IronLogType.body.fontSize.sp,
-                )
-            }
-            // Stats row: SETS | DURATION | VOL
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .border(width = 1.dp, color = c.faint, shape = RoundedCornerShape(0.dp))
-                    .appPadding(vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                StatPill(value = session.sets.toString(), label = "SETS")
-                Box(Modifier.width(1.dp).height(32.dp).background(c.faint))
-                StatPill(value = formatDurationMins(session.duration), label = "DURATION")
-                Box(Modifier.width(1.dp).height(32.dp).background(c.faint))
-                StatPill(value = volStr, label = "VOL ($weightUnit)")
-            }
-            // Exercise breakdown
-            if (session.exercises.isNotEmpty()) {
-                Column(Modifier.fillMaxWidth().appPadding(16.dp), verticalArrangement = appSpacedBy(8.dp)) {
-                    Text(
-                        "EXERCISES",
-                        color = c.muted,
-                        fontSize = IronLogType.eyebrow.fontSize.sp,
-                        fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
-                        letterSpacing = 2.sp,
-                    )
-                    session.exercises.forEach { ex ->
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(IronLogRadius.sm.dp))
-                                .background(c.bg)
-                                .border(1.dp, c.faint, RoundedCornerShape(IronLogRadius.sm.dp))
-                                .appPadding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalArrangement = appSpacedBy(2.dp),
-                        ) {
-                            Text(ex.name, color = c.text, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.body.fontSize.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (ex.sets.isNotEmpty()) {
-                                val setStr = ex.sets.joinToString(" / ") { s ->
-                                    val w = if (s.weight > 0) formatWeightFromKg(s.weight, weightUnit) else "BW"
-                                    "$w × ${s.reps.roundToInt()}"
-                                }
-                                Text(setStr, color = c.muted, fontSize = IronLogType.meta.fontSize.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            } else {
-                Box(Modifier.fillMaxWidth().appPadding(20.dp), contentAlignment = Alignment.Center) {
-                    Text("No exercise details recorded.", color = c.muted, fontSize = IronLogType.body.fontSize.sp)
-                }
-            }
-            // Close
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.CenterEnd) {
-                TextButton(onClick = onDismiss) { Text("CLOSE", color = c.accent) }
-            }
-        }
-    }
-}
 
 @Composable
 private fun StatPill(value: String, label: String) {
     val c = useTheme()
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = appSpacedBy(2.dp)) {
         Text(value, color = c.text, fontWeight = FontWeight.Bold, fontSize = IronLogType.title.fontSize.sp)
-        Text(label, color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = 1.sp)
+        Text(label, color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = 0.sp)
     }
 }
 

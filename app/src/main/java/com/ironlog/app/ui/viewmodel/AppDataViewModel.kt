@@ -398,6 +398,8 @@ class AppDataViewModel(
                 effortTracking = json.optString("effortTracking", "off"),
                 defaultRestSeconds = json.optInt("defaultRestSeconds", 90),
                 defaultRestHeavySeconds = json.optInt("defaultRestHeavySeconds", 180),
+                previousPerformanceScope = com.ironlog.app.domain.training.PreviousPerformanceScope
+                    .fromStored(json.optString("previousPerformanceScope", "ANY_WORKOUT")).name,
                 barWeightKg = json.optDouble("barWeightKg", 20.0),
                 weeklyGoalDays = weeklyGoalDays,
                 trainingDayIndices = trainingDayIndices,
@@ -524,6 +526,7 @@ private fun IronLogSettings.toJson(): JSONObject = JSONObject()
     .put("effortTracking", effortTracking)
     .put("defaultRestSeconds", defaultRestSeconds)
     .put("defaultRestHeavySeconds", defaultRestHeavySeconds)
+    .put("previousPerformanceScope", previousPerformanceScope)
     .put("barWeightKg", barWeightKg)
     .put("weeklyGoalDays", weeklyGoalDays)
     .put(TrainingDayPreferences.SETTINGS_KEY, org.json.JSONArray(trainingDayIndices.sorted()))

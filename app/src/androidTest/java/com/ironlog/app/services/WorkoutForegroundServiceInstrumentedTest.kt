@@ -197,11 +197,13 @@ class WorkoutForegroundServiceInstrumentedTest {
         assertTrue(awaitNotification(present = true))
         val initialEnd = System.currentTimeMillis() + 8_000L
         assertTrue(WorkoutForegroundService.setRestDeadline(context, workoutId, initialEnd))
+        val initialRevision = requireNotNull(repository.getString(WorkoutTimerSettingKeys.REST_REVISION))
 
         context.sendBroadcast(Intent(context, WorkoutNotificationActionReceiver::class.java).apply {
             action = NotificationActionRouter.Actions.ADD_30S
             putExtra(WorkoutNotificationActionReceiver.EXTRA_WORKOUT_ID, workoutId)
             putExtra(WorkoutNotificationActionReceiver.EXTRA_REST_END_WALL_MS, initialEnd)
+            putExtra(WorkoutNotificationActionReceiver.EXTRA_REST_REVISION, initialRevision)
         })
         assertTrue(awaitSetting("active_workout_rest_end_ms") {
             (it?.toLongOrNull() ?: 0L) >= initialEnd + 28_000L
@@ -213,6 +215,7 @@ class WorkoutForegroundServiceInstrumentedTest {
             action = NotificationActionRouter.Actions.SKIP_REST
             putExtra(WorkoutNotificationActionReceiver.EXTRA_WORKOUT_ID, workoutId)
             putExtra(WorkoutNotificationActionReceiver.EXTRA_REST_END_WALL_MS, initialEnd)
+            putExtra(WorkoutNotificationActionReceiver.EXTRA_REST_REVISION, initialRevision)
         })
         Thread.sleep(500L)
         assertTrue((repository.getString("active_workout_rest_end_ms")?.toLongOrNull() ?: 0L) == extendedEnd)
@@ -221,6 +224,7 @@ class WorkoutForegroundServiceInstrumentedTest {
             action = NotificationActionRouter.Actions.SKIP_REST
             putExtra(WorkoutNotificationActionReceiver.EXTRA_WORKOUT_ID, workoutId)
             putExtra(WorkoutNotificationActionReceiver.EXTRA_REST_END_WALL_MS, extendedEnd)
+            putExtra(WorkoutNotificationActionReceiver.EXTRA_REST_REVISION, requireNotNull(repository.getString(WorkoutTimerSettingKeys.REST_REVISION)))
         })
         assertTrue(awaitSetting("active_workout_rest_end_ms") { it == "0" })
         Thread.sleep(1_500L)

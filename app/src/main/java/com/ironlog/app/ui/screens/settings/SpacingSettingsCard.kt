@@ -1,5 +1,7 @@
 package com.ironlog.app.ui.screens.settings
 
+import androidx.compose.ui.text.style.TextAlign
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FilterChip
@@ -52,15 +54,15 @@ fun SpacingSettingsCard() {
     }
 
     // Settings controls keep a steady rhythm while the live preview and app respond.
-    Column(Modifier.fillMaxWidth().padding(top = 20.dp).semantics { contentDescription = "UI spacing" },
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp).semantics { contentDescription = "UI spacing" },
+        verticalArrangement = appSpacedBy(8.dp)) {
         Text("Spacing", color = c.text, style = MaterialTheme.typography.titleMedium)
         Text("Tune your layout. Text size, diagrams and touch targets stay unchanged.",
             color = c.subtext, style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf("Compact" to .85f, "Balanced" to 1f, "Roomy" to 1.25f).forEach { (name, value) ->
                 FilterChip(selected = cards == value && padding == value && content == value,
-                    onClick = { preset(value) }, label = { Text(name) })
+                    onClick = { preset(value) }, label = { Text(name, textAlign = TextAlign.Center) })
             }
         }
         listOf(
@@ -98,8 +100,9 @@ fun SpacingSettingsCard() {
                 }
             }
         }
-        TextButton(onClick = { preset(1f) }, enabled = cards != 1f || padding != 1f || content != 1f) {
-            Text("Reset all spacing")
+        val default = SpacingSettings.FIRST_INSTALL
+        TextButton(onClick = { preset(default) }, enabled = cards != default || padding != default || content != default) {
+            Text("Reset all spacing", textAlign = TextAlign.Center)
         }
     }
 }

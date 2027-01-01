@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,7 +34,6 @@ import com.ironlog.app.ui.theme.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,7 +57,8 @@ import com.ironlog.app.ui.viewmodel.StatsViewModel
 import com.ironlog.app.ui.viewmodel.PlansViewModel
 import com.ironlog.app.data.repository.SettingsRepository
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.flowOn
+import com.ironlog.app.domain.gamification.parseHistoryInstant
 import kotlinx.serialization.json.Json
 import com.ironlog.app.domain.intelligence.ProgramRules
 import com.ironlog.app.data.repository.programProgressionRulesKey
@@ -81,15 +82,15 @@ fun TrainingIntelligenceScreen(
     val recommendedDayId = remember(activePlan, state.history) {
         recommendedPlanDayId(activePlan, state.history)
     }
-    val intelligenceProfile by produceState(initialValue = TrainingIntelligenceProfile()) {
-        value = withContext(Dispatchers.IO) {
-            val raw = SettingsRepository().getString("ironlog_settings").orEmpty()
-            val settings = runCatching { org.json.JSONObject(raw) }.getOrDefault(org.json.JSONObject())
-            TrainingIntelligenceProfile(
-                goalMode = settings.optString("goalMode", "hypertrophy"),
-                weeklyGoalDays = settings.optInt("weeklyGoalDays", 3).coerceIn(1, 7),
-            )
-        }
+    val settingsRepo = remember { SettingsRepository() }
+    val observedKeys = remember(activePlan?.id) {
+        setOf("ironlog_settings") + listOfNotNull(activePlan?.id?.let(::programProgressionRulesKey))
+    }
+    val settingsFlow = remember(settingsRepo, observedKeys) { settingsRepo.observeStrings(observedKeys).flowOn(Dispatchers.IO) }
+    val liveSettings by settingsFlow.collectAsStateWithLifecycle(initialValue = emptyMap())
+    val intelligenceProfile = remember(liveSettings["ironlog_settings"]) {
+        val settings = runCatching { org.json.JSONObject(liveSettings["ironlog_settings"].orEmpty()) }.getOrDefault(org.json.JSONObject())
+        TrainingIntelligenceProfile(settings.optString("goalMode", "hypertrophy"), settings.optInt("weeklyGoalDays", 3).coerceIn(1, 7))
     }
     val snapshot = remember(state.history, state.personalBests.size, state.prResetAtEpochMs, intelligenceProfile) {
         TrainingIntelligenceEngine.build(
@@ -99,21 +100,22 @@ fun TrainingIntelligenceScreen(
             prResetAt = state.prResetAtEpochMs?.let(java.time.Instant::ofEpochMilli),
         )
     }
-    val deloadRules by produceState(initialValue = null as ProgramRules?, activePlan?.id) {
-        val planId = activePlan?.id
-        if (planId == null) {
-            value = null
-            return@produceState
+    val deloadRules = remember(activePlan?.id, liveSettings) {
+        activePlan?.id?.let { liveSettings[programProgressionRulesKey(it)] }?.let { raw ->
+            runCatching { tiJson.decodeFromString<ProgramRules>(raw) }.getOrNull()
         }
-        val loadedRules = withContext(Dispatchers.IO) {
-            val repo = SettingsRepository()
-            val raw = repo.getString(programProgressionRulesKey(planId))
-            if (raw.isNullOrBlank()) null
-            else runCatching { tiJson.decodeFromString<ProgramRules>(raw) }.getOrNull()
-        }
-        value = loadedRules
     }
     val isDeloadWeek = deloadRules?.let { r -> r.deloadEveryWeeks > 0 && r.currentWeek % r.deloadEveryWeeks == 0 } == true
+    val sessionVolumeWarnings = remember(state.history) {
+        com.ironlog.app.domain.intelligence.SessionVolumePolicy.latestWarnings(state.history)
+    }
+    // Reactive deload: several stalled lifts AND a falling 14-day workload readiness trend.
+    val deloadSignal = remember(state.history) {
+        val trends = com.ironlog.app.domain.intelligence.DeloadSignalEngine.recentTrends(state.history)
+        val readinessTrend = com.ironlog.app.domain.intelligence.RecoveryReadinessEngine.trend14(state.history,
+            halfLifeMultipliers = com.ironlog.app.domain.intelligence.ReadinessCalibrationEngine.halfLifeMultipliers(state.history))
+        com.ironlog.app.domain.intelligence.DeloadSignalEngine.evaluate(trends, readinessTrend)
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding().padding(horizontal = 16.dp),
@@ -121,10 +123,8 @@ fun TrainingIntelligenceScreen(
     ) {
         item {
             ScreenHeader(title = "Training Intelligence", onBack = onBack)
-            Spacer(Modifier.height(appGapDp(4.dp)))
-            Text("TRAINING COACH", color = c.accent, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = IronLogType.eyebrow.letterSpacing.sp)
-            Text("Intelligence", color = c.text, fontSize = IronLogType.title.fontSize.sp, fontWeight = FontWeight(IronLogType.display.fontWeight), lineHeight = IronLogType.title.lineHeight.sp)
         }
+        item { TodayDirectiveCard(snapshot, c, isDeloadWeek) }
         item {
             IntelligenceCard("Quick Actions") {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = appSpacedBy(8.dp)) {
@@ -137,10 +137,9 @@ fun TrainingIntelligenceScreen(
                 }
             }
         }
-        item { TodayDirectiveCard(snapshot, c) }
         item {
-            IntelligenceCard("Weekly muscle exposure") {
-                Text("Completed workouts only · weighted set equivalents, Mon–today. Reference bands are coaching estimates, not personal minimums. A partial week is not a deficit.", color = c.subtext, fontSize = 12.sp)
+            IntelligenceCard("Weekly reference sets") {
+                Text("Completed workouts only · primary = 1 set, secondary = 0.5 per muscle group, Mon–today. Reference bands are coaching estimates, not personal minimums. A partial week is not a deficit.", color = c.subtext, fontSize = 12.sp)
                 androidx.compose.foundation.layout.Spacer(Modifier.height(appGapDp(4.dp)))
                 if (snapshot.setsByMuscle.values.all { it == 0 }) {
                     Text("No mapped working sets this week yet.", color = c.muted, fontSize = IronLogType.body.fontSize.sp)
@@ -153,6 +152,25 @@ fun TrainingIntelligenceScreen(
         }
         if (isDeloadWeek) {
             item { DeloadRecommendationCard(deloadRules!!, c) }
+        }
+        if (deloadSignal.suggested && !isDeloadWeek) {
+            item {
+                IntelligenceCard("Lighter week suggested") {
+                    Text(deloadSignal.reason, color = c.text, fontSize = IronLogType.body.fontSize.sp)
+                    Text("Lifts: ${deloadSignal.affectedLifts.joinToString()}. Estimate from logged effort and workload-based readiness; your plan is not changed.",
+                        color = c.subtext, fontSize = 12.sp)
+                }
+            }
+        }
+        if (sessionVolumeWarnings.isNotEmpty()) {
+            item {
+                IntelligenceCard("Last session volume") {
+                    sessionVolumeWarnings.forEach { warning ->
+                        Text(com.ironlog.app.domain.intelligence.SessionVolumePolicy.message(warning), color = c.text, fontSize = IronLogType.body.fontSize.sp)
+                    }
+                    Text("Primary work = 1 set, secondary = 0.5. An estimate of diminishing returns, not a limit.", color = c.subtext, fontSize = 12.sp)
+                }
+            }
         }
         item {
             IntelligenceCard("Movement Balance") {
@@ -188,7 +206,7 @@ fun TrainingIntelligenceScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = appSpacedBy(8.dp)) {
                     Icon(Icons.Outlined.Timeline, contentDescription = null, tint = c.accent)
                     Text("${snapshot.prLast30}", color = c.accent, fontWeight = FontWeight.Bold, fontSize = IronLogType.title.fontSize.sp)
-                    Text("PRs in last 30 days", color = c.muted, fontSize = IronLogType.body.fontSize.sp)
+                    Text("exercise PRs in last 30 days", color = c.muted, fontSize = IronLogType.body.fontSize.sp)
                 }
                 val trendColor = when (snapshot.prTrend) {
                     "accelerating" -> c.success; "slowing" -> c.danger; else -> c.muted
@@ -232,11 +250,11 @@ fun TrainingIntelligenceScreen(
                 if (nf.isFlagged) {
                     TextButton(onClick = onOpenRecoveryMap, modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            "VIEW RECOVERY MAP",
+                            "View recovery map",
                             color = c.accent,
                             fontWeight = FontWeight.Bold,
                             fontSize = IronLogType.eyebrow.fontSize.sp,
-                            letterSpacing = 1.2.sp,
+                            letterSpacing = 0.sp,
                         )
                     }
                 }
@@ -251,7 +269,7 @@ fun TrainingIntelligenceScreen(
             }
         }
         item {
-            IntelligenceCard("Training Age") {
+            IntelligenceCard("Logged Training History") {
                 Text(String.format(java.util.Locale.US, "%.1f years", snapshot.trainingAgeYears), color = c.accent, fontWeight = FontWeight.Bold, fontSize = IronLogType.title.fontSize.sp)
                 Text(snapshot.trainingAgeLabel, color = c.text, fontSize = IronLogType.body.fontSize.sp, fontWeight = FontWeight(600))
                 Text(snapshot.trainingAgeTip, color = c.muted, fontSize = IronLogType.body.fontSize.sp)
@@ -266,7 +284,9 @@ internal fun recommendedPlanDayId(activePlan: UiPlan?, history: List<HistoryEntr
     if (days.isEmpty()) return null
     val dayIds = days.map { it.id }
     val lastCompletedDay = history
-        .sortedByDescending { it.date }
+        .mapNotNull { entry -> parseHistoryInstant(entry.date)?.let { it to entry } }
+        .sortedByDescending { it.first }
+        .map { it.second }
         .firstOrNull { it.planDayUid in dayIds }
         ?.planDayUid
     val lastIndex = dayIds.indexOf(lastCompletedDay)
@@ -275,7 +295,7 @@ internal fun recommendedPlanDayId(activePlan: UiPlan?, history: List<HistoryEntr
 
 @Composable
 private fun DeloadRecommendationCard(rules: ProgramRules, c: IronLogThemeTokens) {
-    val setReduction = "~40%"
+    val setReduction = "about one third"
     Card(
         colors = CardDefaults.cardColors(containerColor = c.card),
         border = BorderStroke(1.dp, c.warning.copy(alpha = 0.45f)),
@@ -283,11 +303,11 @@ private fun DeloadRecommendationCard(rules: ProgramRules, c: IronLogThemeTokens)
     ) {
         Column(Modifier.fillMaxWidth().appPadding(14.dp), verticalArrangement = appSpacedBy(8.dp)) {
             Text(
-                "DELOAD WEEK",
+                "Deload week",
                 color = c.warning,
                 fontSize = IronLogType.eyebrow.fontSize.sp,
                 fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
-                letterSpacing = IronLogType.eyebrow.letterSpacing.sp,
+                letterSpacing = 0.sp,
             )
             Text(
                 "Week ${rules.currentWeek} — Scheduled deload",
@@ -296,7 +316,7 @@ private fun DeloadRecommendationCard(rules: ProgramRules, c: IronLogThemeTokens)
                 fontSize = IronLogType.section.fontSize.sp,
             )
             Column(verticalArrangement = appSpacedBy(4.dp)) {
-                Text("• Reduce load to 60% of working weight", color = c.subtext, fontSize = IronLogType.body.fontSize.sp)
+                Text("• Use roughly 85–90% of working weight; ease further if needed", color = c.subtext, fontSize = IronLogType.body.fontSize.sp)
                 Text("• Reduce working sets by $setReduction (e.g. 3 → 2)", color = c.subtext, fontSize = IronLogType.body.fontSize.sp)
                 Text("• Keep rep ranges the same", color = c.subtext, fontSize = IronLogType.body.fontSize.sp)
             }
@@ -308,20 +328,23 @@ private fun DeloadRecommendationCard(rules: ProgramRules, c: IronLogThemeTokens)
 private fun TodayDirectiveCard(
     snapshot: com.ironlog.app.domain.intelligence.TrainingIntelligenceSnapshot,
     c: com.ironlog.app.ui.theme.IronLogThemeTokens,
+    isDeloadWeek: Boolean,
 ) {
     // Build directive from snapshot data
-    val (directive, reason) = remember(snapshot) {
+    val (directive, reason) = remember(snapshot, isDeloadWeek) {
         when {
             snapshot.neuralFatigue.isFlagged ->
                 "Rest or light cardio today" to
                 "${snapshot.neuralFatigue.consecutiveDays} consecutive heavy days detected — recovery first."
+            isDeloadWeek -> "Follow your scheduled deload" to
+                "Reduce sets and use roughly 85–90% of working weight, adjusting further for fatigue or discomfort."
             snapshot.setsByMuscle.values.all { it == 0 } ->
                 "Follow your next planned session" to "No mapped working sets this week yet. Build a consistent log before adjusting your program."
             snapshot.prTrend == "slowing" ->
                 "Review progression inputs this week" to
                 "PR frequency is lower than the prior 30 days; check technique, rep quality, recovery and load selection before adding stress."
             else ->
-                "You're on track — train as planned" to
+                "Train as planned" to
                 "Use your plan, technique and current check-in. Review a complete week before changing volume."
         }
     }
@@ -336,11 +359,11 @@ private fun TodayDirectiveCard(
             verticalArrangement = appSpacedBy(6.dp),
         ) {
             Text(
-                "TODAY",
+                "Today",
                 color = c.accent,
                 fontSize = com.ironlog.app.ui.theme.IronLogType.eyebrow.fontSize.sp,
                 fontWeight = FontWeight(com.ironlog.app.ui.theme.IronLogType.eyebrow.fontWeight),
-                letterSpacing = com.ironlog.app.ui.theme.IronLogType.eyebrow.letterSpacing.sp,
+                letterSpacing = 0.sp,
             )
             Text(
                 directive,
@@ -365,24 +388,26 @@ private fun VolumeLandmarkRow(muscle: String, landmark: VolumeLandmark) {
         "high" -> c.warning
         else -> c.muted
     }
-    val barMax = (landmark.max + 4).coerceAtLeast(landmark.sets + 2)
+    val barMax = (landmark.max + 4).toFloat().coerceAtLeast(landmark.referenceSets.toFloat() + 2f)
     val optMinFrac = landmark.min.toFloat() / barMax
     val optMaxFrac = landmark.max.toFloat() / barMax
-    val fillFrac = (landmark.sets.toFloat() / barMax).coerceIn(0f, 1f)
+    val fillFrac = (landmark.referenceSets.toFloat() / barMax).coerceIn(0f, 1f)
 
     Column(Modifier.fillMaxWidth().appPadding(vertical = 4.dp), verticalArrangement = appSpacedBy(3.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(muscle, color = c.text, fontSize = IronLogType.body.fontSize.sp, fontWeight = FontWeight(600))
             Row(horizontalArrangement = appSpacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("~${landmark.sets} eq.", color = c.text, fontSize = 12.sp)
-                Box(
-                    Modifier
-                        .clip(RoundedCornerShape(IronLogRadius.xs.dp))
-                        .background(statusColor.copy(alpha = 0.15f))
-                        .appPadding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Text(when (landmark.status) { "optimal" -> "IN BAND"; "high" -> "ABOVE"; else -> "SO FAR" }, color = statusColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
+                Text("${java.lang.String.format(java.util.Locale.US, "%.1f", landmark.referenceSets)} sets", color = c.text, fontSize = 12.sp)
+                Box(Modifier.size(6.dp).background(statusColor, androidx.compose.foundation.shape.CircleShape))
+                Text(
+                    when (landmark.status) {
+                        "optimal" -> "In band"
+                        "high" -> "Above band"
+                        else -> "So far"
+                    },
+                    color = c.subtext,
+                    fontSize = 12.sp,
+                )
             }
         }
         // Zone bar: track â†’ optimal zone highlight â†’ fill bar

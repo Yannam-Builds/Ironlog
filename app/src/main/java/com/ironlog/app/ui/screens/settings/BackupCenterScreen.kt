@@ -1,24 +1,35 @@
-﻿package com.ironlog.app.ui.screens.settings
+package com.ironlog.app.ui.screens.settings
+
+import com.ironlog.app.data.export.readUtf8Document
+import com.ironlog.app.data.export.MAX_JSON_BACKUP_DOCUMENT_BYTES
 
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.style.TextAlign
 import com.ironlog.app.ui.theme.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,14 +37,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ironlog.app.data.repository.SettingsRepository
 import com.ironlog.app.data.repository.ImportExportRepository
 import com.ironlog.app.services.AutoBackupMutationCoordinator
+import com.ironlog.app.services.AUTO_BACKUP_ERROR_KEY
+import com.ironlog.app.services.autoBackupErrorMessage
 import com.ironlog.app.services.BackupScheduler
 import com.ironlog.app.services.WorkoutNotificationBridge
 import com.ironlog.app.services.commitBackupArtifactWithCleanup
@@ -67,6 +83,8 @@ fun BackupCenterScreen(
     onOpenPrivacy: () -> Unit = {},
     repo: SettingsRepository = SettingsRepository(),
     importRepo: ImportExportRepository = ImportExportRepository(),
+    onOpenRestoreData: (() -> Unit)? = null,
+    onRestoreComplete: () -> Unit = {},
 ) {
     val c = useTheme()
     val context = LocalContext.current
@@ -76,16 +94,36 @@ fun BackupCenterScreen(
     var passphraseConfirmation by remember { mutableStateOf("") }
     var encrypting by remember { mutableStateOf(false) }
     var backupFiles by remember { mutableStateOf(listOf<File>()) }
-    var selectedFile by remember { mutableStateOf<File?>(null) }
-    var preview by remember { mutableStateOf("No backup selected.") }
-    var replaceText by remember { mutableStateOf("") }
-    var showConfirm by remember { mutableStateOf(false) }
-    var restorePayload by remember { mutableStateOf<String?>(null) }
+    var pendingRestore by remember { mutableStateOf<LocalBackupPreview?>(null) }
+    var restoreCount by remember { mutableStateOf(0) }
     var encryptedStatus by remember { mutableStateOf("") }
     var autoBackupEnabled by remember { mutableStateOf(false) }
-    var backupHour by remember { mutableStateOf("02") }
+    val autoBackupErrors by remember(repo) { repo.observeStrings(setOf(AUTO_BACKUP_ERROR_KEY)) }
+        .collectAsState(initial = emptyMap())
+    var backupHour by remember { mutableStateOf("03") }
     var backupMinute by remember { mutableStateOf("00") }
     var retentionCount by remember { mutableStateOf("14") }
+    var encryptedSnapshotPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingSavePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var savingDocument by remember { mutableStateOf(false) }
+    val saveEncryptedDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val sourcePath = pendingSavePath
+        pendingSavePath = null
+        if (uri != null && sourcePath != null) scope.launch {
+            savingDocument = true
+            try {
+                withContext(Dispatchers.IO) {
+                    File(sourcePath).inputStream().use { input ->
+                        requireNotNull(context.contentResolver.openOutputStream(uri, "wt")) { "Document could not be opened for writing." }
+                            .use { output -> input.copyTo(output) }
+                    }
+                }
+                encryptedStatus = "Encrypted snapshot saved to your selected document. Keep your passphrase separately."
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { encryptedStatus = "Could not save document: ${error.message}. The local snapshot is still available." }
+            finally { savingDocument = false }
+        }
+    }
 
     suspend fun restoreAutoBackupUiState(requestToken: Long): Boolean {
         if (!AutoBackupMutationCoordinator.isCurrent(requestToken)) return false
@@ -128,14 +166,8 @@ fun BackupCenterScreen(
                         repo.setString("auto_backup_minute", normalizedMinuteText)
                         repo.setSetting("auto_backup_retention", normalizedRetention, "number")
                         repo.setBoolean("auto_backup_enabled", enabled)
-                        if (enabled) {
-                            BackupScheduler.scheduleDaily(
-                                context,
-                                normalizedHour,
-                                normalizedMinute,
-                            )
-                        } else {
-                            BackupScheduler.cancel(context)
+                        BackupScheduler.reconcile(context, repo)
+                        if (!enabled) {
                             try {
                                 WorkoutNotificationBridge.cancelReminderAfterDataMutation(context)
                             } catch (cancelled: CancellationException) {
@@ -172,12 +204,12 @@ fun BackupCenterScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(restoreCount) {
         val loadToken = AutoBackupMutationCoordinator.currentToken()
         val restored = restoreAutoBackupUiState(loadToken)
         val loadedSchedule = withContext(Dispatchers.IO) {
             Triple(
-                repo.getString("auto_backup_hour") ?: "02",
+                repo.getString("auto_backup_hour") ?: "03",
                 repo.getString("auto_backup_minute") ?: "00",
                 (repo.getSettingNumber("auto_backup_retention")?.toInt() ?: 14)
                     .coerceIn(1, 60),
@@ -189,28 +221,38 @@ fun BackupCenterScreen(
             retentionCount = loadedSchedule.third.toString()
         }
         backupFiles = withContext(Dispatchers.IO) { discoverBackups(context) }
+        if (encryptedSnapshotPath == null) encryptedSnapshotPath = withContext(Dispatchers.IO) {
+            context.filesDir.listFiles().orEmpty()
+                .filter { it.isFile && it.name.startsWith("ironlog_snapshot_encrypted_") && it.extension.equals("json", true) }
+                .maxByOrNull { it.lastModified() }?.absolutePath
+        }
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding().padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 16.dp, bottom = 80.dp),
-        verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().background(c.bg).settingsToolInsets(),
+        contentPadding = settingsPagePadding,
+        verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(settingsPageSectionGap),
     ) {
-        item { ScreenHeader(title = "BACKUP CENTER", onBack = onBack) }
+        item { ScreenHeader(title = "Backup center", onBack = onBack) }
+        item { BackgroundRestoreStatus() }
         item {
-            Text("BACKUP", color = c.accent, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = IronLogType.eyebrow.letterSpacing.sp)
+            Text("Backup", color = c.accent, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(IronLogType.eyebrow.fontWeight), letterSpacing = IronLogType.eyebrow.letterSpacing.sp)
             Text("Backup Center", color = c.text, fontSize = IronLogType.title.fontSize.sp, fontWeight = FontWeight(IronLogType.display.fontWeight), lineHeight = IronLogType.title.lineHeight.sp)
         }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = c.card), border = androidx.compose.foundation.BorderStroke(1.dp, c.cardBorder)) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = appSpacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding), verticalArrangement = appSpacedBy(8.dp)) {
                     Text("Use Data Portability for full JSON/CSV export and import.", color = c.subtext)
-                    Button(onClick = onOpenDataPortability) { Text("Open Data Portability") }
-                    Button(onClick = onOpenPrivacy) { Text("Privacy") }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Auto Backup", color = c.text)
+                    Button(onClick = onOpenDataPortability, modifier = Modifier.fillMaxWidth()) { Text("Open Data Portability", textAlign = TextAlign.Center) }
+                    OutlinedButton(onClick = onOpenPrivacy, modifier = Modifier.fillMaxWidth()) { Text("Privacy", textAlign = TextAlign.Center) }
+                    onOpenRestoreData?.let { open -> OutlinedButton(onClick = open, modifier = Modifier.fillMaxWidth()) { Text("Restore encrypted snapshot", textAlign = TextAlign.Center) } }
+                    Row(Modifier.fillMaxWidth().appPadding(top = 8.dp), horizontalArrangement = appSpacedBy(12.dp),
+                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("Auto Backup", color = c.text, modifier = Modifier.weight(1f))
                         IronLogSwitch(
                             checked = autoBackupEnabled,
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .semantics { contentDescription = "Auto backup" },
                             onCheckedChange = { enabled ->
                                 val h = backupHour.toIntOrNull()?.coerceIn(0, 23) ?: 2
                                 val m = backupMinute.toIntOrNull()?.coerceIn(0, 59) ?: 0
@@ -228,6 +270,10 @@ fun BackupCenterScreen(
                                 )
                             },
                         )
+                    }
+                    Text("Saved inside IronLog on this phone only. Uninstalling or losing the phone removes these copies. Save an encrypted snapshot to a file to keep one elsewhere.", color = c.subtext)
+                    autoBackupErrorMessage(autoBackupErrors[AUTO_BACKUP_ERROR_KEY])?.let { message ->
+                        Text(message, color = c.subtext)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = appSpacedBy(8.dp)) {
                         OutlinedTextField(
@@ -264,8 +310,8 @@ fun BackupCenterScreen(
                                 "Backup settings saved. Enable Auto Backup to schedule."
                             },
                         )
-                    }) { Text("Save Backup Schedule") }
-                    Text("Encrypted snapshot", color = c.text)
+                    }) { Text("Save Backup Schedule", textAlign = TextAlign.Center) }
+                    Text("Encrypted snapshot", color = c.text, modifier = Modifier.appPadding(top = 8.dp))
                     Text("Remember this passphrase. It is not saved, and cannot be recovered by IronLog. Images are not included in JSON exports.", color = c.subtext)
                     OutlinedTextField(passphrase, { passphrase = it }, label = { Text("New backup passphrase") }, singleLine = true,
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), enabled = !encrypting,
@@ -273,7 +319,7 @@ fun BackupCenterScreen(
                     OutlinedTextField(passphraseConfirmation, { passphraseConfirmation = it }, label = { Text("Confirm backup passphrase") }, singleLine = true,
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), enabled = !encrypting,
                         keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password), modifier = Modifier.fillMaxWidth())
-                    Button(enabled = !encrypting && passphrase.length >= 8 && passphrase == passphraseConfirmation, onClick = {
+                    Button(enabled = !encrypting && !savingDocument && passphrase.length >= 8 && passphrase == passphraseConfirmation, onClick = {
                         if (encrypting || passphrase.length < 8 || passphrase != passphraseConfirmation) return@Button
                         val phrase = passphrase
                         val confirmed = passphraseConfirmation
@@ -292,13 +338,16 @@ fun BackupCenterScreen(
                                         confirmed,
                                     )
                                 }
+                                val encryptedBytes = withContext(Dispatchers.Default) {
+                                    encrypted.toByteArray(Charsets.UTF_8).also { validateEncryptedBackupSize(it.size.toLong()) }
+                                }
                                 val name = commitBackupArtifactWithCleanup(
                                     commit = {
                                         val out = File(
                                             context.filesDir,
                                             "ironlog_snapshot_encrypted_${System.currentTimeMillis()}.json",
                                         )
-                                        out.writeText(encrypted)
+                                        out.writeBytes(encryptedBytes)
                                         repo.setString(
                                             "last_successful_backup_ms",
                                             System.currentTimeMillis().toString(),
@@ -317,6 +366,7 @@ fun BackupCenterScreen(
                                     },
                                 )
                                 encryptedStatus = "Encrypted snapshot saved: $name"
+                                encryptedSnapshotPath = File(context.filesDir, name).absolutePath
                                 passphrase = ""
                                 passphraseConfirmation = ""
                             } catch (cancelled: CancellationException) {
@@ -327,7 +377,16 @@ fun BackupCenterScreen(
                                 encrypting = false
                             }
                         }
-                    }) { Text(if (encrypting) "Encrypting…" else "Create Encrypted Snapshot") }
+                    }) { Text(if (encrypting) "Encrypting…" else "Create Encrypted Snapshot", textAlign = TextAlign.Center) }
+                    encryptedSnapshotPath?.let { path -> Text("Local encrypted snapshot: ${File(path).name}", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp) }
+                    if (encryptedSnapshotPath != null) Button(
+                        enabled = !encrypting && !savingDocument,
+                        onClick = {
+                            val path = encryptedSnapshotPath ?: return@Button
+                            pendingSavePath = path
+                            saveEncryptedDocument.launch(File(path).name)
+                        },
+                    ) { Text(if (savingDocument) "Saving document…" else "Save encrypted snapshot to file", textAlign = TextAlign.Center) }
                     if (encryptedStatus.isNotBlank()) {
                         Text(encryptedStatus, color = c.accent, fontSize = IronLogType.meta.fontSize.sp)
                     }
@@ -338,7 +397,7 @@ fun BackupCenterScreen(
                             val result = withContext(Dispatchers.IO) {
                                 runCatching {
                                     require(latest != null) { "No local backup found." }
-                                    val checked = importRepo.previewImportPayload(latest.readText())
+                                    val checked = importRepo.previewImportPayload(latest.inputStream().use { readUtf8Document(it, MAX_JSON_BACKUP_DOCUMENT_BYTES, "Backup") })
                                     require(checked.valid) { checked.reason ?: "Invalid backup" }
                                     "Verified ${latest.name}: ${checked.workouts} workouts, ${checked.sets} sets." +
                                         if (!checked.replacementSafe) " Merge only; orphan rows excluded." else ""
@@ -347,65 +406,97 @@ fun BackupCenterScreen(
                             repo.setString("last_backup_health", if (result.isSuccess) "verified ${latest?.name}" else "failed")
                             status = result.getOrElse { "Validation failed: ${it.message}" }
                         }
-                    }) { Text("Validate latest JSON backup") }
+                    }) { Text("Validate latest JSON backup", textAlign = TextAlign.Center) }
                     if (status.isNotBlank()) Text(status, color = c.accent, fontSize = IronLogType.meta.fontSize.sp)
                 }
             }
         }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = c.card), border = androidx.compose.foundation.BorderStroke(1.dp, c.cardBorder)) {
-                Column(Modifier.fillMaxWidth().appPadding(12.dp), verticalArrangement = appSpacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding), verticalArrangement = appSpacedBy(8.dp)) {
                     Text("Restore Local Backup", color = c.text, fontSize = IronLogType.section.fontSize.sp)
-                    if (backupFiles.isEmpty()) {
-                        Text("No local backup JSON files found in app storage.", color = c.muted)
-                    } else {
-                        backupFiles.take(8).forEach { file ->
-                            TextButton(onClick = {
-                                selectedFile = file
-                                preview = "Loading preview…"
-                                // buildBackupPreview reads + parses a file — must not run on Main.
-                                scope.launch(Dispatchers.IO) {
-                                    preview = runCatching { buildBackupPreview(file) }.getOrElse { "Preview failed: ${it.message}" }
-                                }
-                            }) {
-                                Text(file.name, color = if (selectedFile?.absolutePath == file.absolutePath) c.accent else c.text)
-                            }
-                        }
-                    }
-                    Text(preview, color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                runCatching { withContext(Dispatchers.IO) { selectedFile!!.readText() } }
-                                    .onSuccess { restorePayload = it; showConfirm = true }
-                                    .onFailure { status = "Could not read backup: ${it.message}" }
-                            }
-                        },
-                        enabled = selectedFile != null,
-                    ) { Text("Restore Selected Backup") }
+                    LocalBackupPicker(backupFiles, { file -> buildBackupPreview(file, importRepo) }) { pendingRestore = it }
                 }
             }
         }
     }
 
-    if (showConfirm && restorePayload != null) {
+    val selected = pendingRestore
+    val payload = selected?.payload
+    if (selected != null && payload != null) {
         BackupRestoreDialog(
-            restorePayload!!, importRepo, onDismiss = { showConfirm = false },
-            trustedRecoveryFile = selectedFile?.takeIf { it.parentFile == File(context.filesDir, "restore-recovery") },
+            payload, importRepo, onDismiss = { pendingRestore = null },
+            trustedRecoveryFile = selected.file.takeIf { it.parentFile == File(context.filesDir, "restore-recovery") },
         ) { result ->
-            showConfirm = false
-            restorePayload = null
+            pendingRestore = null
+            restoreCount++
             status = "Restored ${result.workouts} workouts." + if (result.recoverySnapshot != null) " Pre-restore recovery snapshot saved." else ""
-            scope.launch { backupFiles = withContext(Dispatchers.IO) { discoverBackups(context) } }
+            onRestoreComplete()
         }
     }
 }
 
 
-private fun buildBackupPreview(file: File): String {
-    val text = file.readText()
-    val checked = ImportExportRepository().previewImportPayload(text)
-    return if (checked.valid) "${file.name}\n${checked.workouts} workouts · ${checked.plans} plans · ${checked.sets} sets\n${checked.warnings.joinToString("\n")}" else "Invalid backup: ${checked.reason}"
+internal class LocalBackupPreview(val file: File, val payload: String?, val details: String)
+
+@Composable
+internal fun LocalBackupPicker(
+    files: List<File>, load: suspend (File) -> LocalBackupPreview, onRestore: (LocalBackupPreview) -> Unit,
+) {
+    val c = useTheme()
+    var selectedFile by remember { mutableStateOf<File?>(null) }
+    var selectionCount by remember { mutableStateOf(0) }
+    var preview by remember { mutableStateOf<LocalBackupPreview?>(null) }
+
+    LaunchedEffect(selectedFile, selectionCount) {
+        val source = selectedFile ?: return@LaunchedEffect
+        preview = try {
+            withContext(Dispatchers.IO) { load(source) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            LocalBackupPreview(source, null, "Preview failed: ${error.message}")
+        }
+    }
+
+    if (files.isEmpty()) {
+        Text("No local backup JSON files found in app storage.", color = c.muted)
+    } else {
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+            items(files, key = { it.absolutePath }) { file ->
+                TextButton(onClick = {
+                    preview = null
+                    selectedFile = file
+                    selectionCount++
+                }) {
+                    Text(file.name, color = if (selectedFile == file) c.accent else c.text)
+                }
+            }
+        }
+    }
+    val selected = selectedFile
+    val matchingPreview = preview?.takeIf { it.file == selected && it.file in files }
+    val details = when {
+        selected == null -> "No backup selected."
+        selected !in files -> "The selected backup is unavailable."
+        else -> matchingPreview?.details ?: "Loading preview…"
+    }
+    Text(details, color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
+    Button(
+        enabled = matchingPreview?.payload != null,
+        onClick = { matchingPreview?.takeIf { it.payload != null }?.let(onRestore) },
+    ) { Text("Restore Selected Backup", textAlign = TextAlign.Center) }
+}
+
+private fun buildBackupPreview(file: File, importRepo: ImportExportRepository): LocalBackupPreview {
+    val text = file.inputStream().use { readUtf8Document(it, MAX_JSON_BACKUP_DOCUMENT_BYTES, "Backup") }
+    val checked = importRepo.previewImportPayload(text)
+    val details = if (checked.valid) {
+        "${file.name}\n${checked.workouts} workouts · ${checked.plans} plans · ${checked.sets} sets\n${checked.warnings.joinToString("\n")}"
+    } else {
+        "Invalid backup: ${checked.reason}"
+    }
+    return LocalBackupPreview(file, text.takeIf { checked.valid }, details)
 }
 
 

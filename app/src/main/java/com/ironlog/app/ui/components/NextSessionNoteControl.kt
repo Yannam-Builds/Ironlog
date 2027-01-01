@@ -38,7 +38,7 @@ internal fun NextSessionNoteControl(exerciseId: String, currentNote: String, onU
     if (saved.isNotBlank() || currentNote.isNotBlank() || error != null) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (saved.isNotBlank()) {
-                Text("NEXT-SESSION NOTE", color = colors.muted, fontSize = 12.sp)
+                Text("Next-session note", color = colors.muted, fontSize = 12.sp)
                 Text(saved, color = colors.text, fontSize = 14.sp)
                 Text("Kept for future sessions until cleared.", color = colors.muted, fontSize = 12.sp)
             }

@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.ironlog.app.ui.context.useTheme
 import com.ironlog.app.ui.theme.*
+import com.ironlog.app.ui.theme.appSpacedBy
+import androidx.compose.ui.text.style.TextAlign
 import com.ironlog.app.ui.theme.Text
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -48,12 +50,12 @@ fun TypographySettingsCard() {
         }
     }
 
-    Column(Modifier.fillMaxWidth().padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp), verticalArrangement = appSpacedBy(8.dp)) {
         Text("Typography", color = c.text, style = MaterialTheme.typography.titleMedium)
         Text("Choose your reading style. Changes apply across the app and save automatically.", color = c.subtext, style = MaterialTheme.typography.bodySmall)
         saveError?.let { Text(it, color = c.danger, style = MaterialTheme.typography.bodySmall) }
         OutlinedButton(onClick = { showFamilies = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Font: ${selection.font.name} · Change", color = c.text)
+            Text("Font: ${selection.font.name} · Change", color = c.text, textAlign = TextAlign.Center)
         }
         FlowRow(
             modifier = Modifier.selectableGroup(),
@@ -69,7 +71,7 @@ fun TypographySettingsCard() {
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(preset.label, color = if (selected) c.textOnAccent else c.text, style = MaterialTheme.typography.labelLarge)
+                        Text(preset.label, color = if (selected) c.textOnAccent else c.text, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
                     }
                 }
             }
@@ -77,8 +79,8 @@ fun TypographySettingsCard() {
         TypographyPreview()
         Text("Light softens body text and headings. Original keeps the existing weight hierarchy.", color = c.subtext, style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { saveTypography { TypographySelection() } }) { Text("Reset typography") }
-            TextButton(onClick = { licenseId = selection.font.id }) { Text("Font license") }
+            TextButton(onClick = { saveTypography { TypographySelection() } }) { Text("Reset typography", textAlign = TextAlign.Center) }
+            TextButton(onClick = { licenseId = selection.font.id }) { Text("Font license", textAlign = TextAlign.Center) }
         }
     }
 
@@ -113,7 +115,7 @@ fun TypographySettingsCard() {
                             }
                         }
                     }
-                    TextButton(onClick = { showFamilies = false }, modifier = Modifier.align(Alignment.End)) { Text("Done") }
+                    TextButton(onClick = { showFamilies = false }, modifier = Modifier.align(Alignment.End)) { Text("Done", textAlign = TextAlign.Center) }
                 }
             }
         }
@@ -131,7 +133,7 @@ fun TypographySettingsCard() {
             containerColor = c.card,
             title = { Text("${TypographyFonts.resolve(id).name} license") },
             text = { Text(license, modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodySmall) },
-            confirmButton = { TextButton(onClick = { licenseId = null }) { Text("Close") } },
+            confirmButton = { TextButton(onClick = { licenseId = null }) { Text("Close", textAlign = TextAlign.Center) } },
         )
     }
 }

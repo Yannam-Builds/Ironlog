@@ -1,5 +1,6 @@
 package com.ironlog.app.services
 
+import androidx.core.net.toUri
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -41,6 +42,23 @@ class WorkoutForegroundService : Service() {
         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     }
     private val settingsBox by lazy { ObjectBox.store.boxFor(AppSettingEntity::class.java) }
+
+    // System-wide workout island (opt-in, "Display over other apps"). It only reads session state and routes its
+    // buttons through the same revision-guarded rest actions as this notification, so it cannot fork state.
+    @Volatile private var islandAccent: Int = 0xFF8B5CF6.toInt()
+    private val island by lazy {
+        com.ironlog.app.services.island.WorkoutIslandController(
+            applicationContext,
+            object : com.ironlog.app.services.island.WorkoutIslandController.Actions {
+                override fun openWorkout() = openWorkoutFromIsland()
+                override fun addThirtySeconds(rest: ActiveWorkoutLive) =
+                    sendIslandRestAction(rest, NotificationActionRouter.Actions.ADD_30S, 6)
+                override fun skipRest(rest: ActiveWorkoutLive) =
+                    sendIslandRestAction(rest, NotificationActionRouter.Actions.SKIP_REST, 7)
+                override fun accentColor(): Int = islandAccent
+            },
+        )
+    }
 
     @Volatile private var running = false
     @Volatile private var currentWorkoutId: String? = null
@@ -104,6 +122,8 @@ class WorkoutForegroundService : Service() {
                     },
                 )
                 startUpdater(workoutId, workoutName, startMs, owner)
+                islandAccent = runCatching { readCurrentAccentColor() }.getOrDefault(islandAccent)
+                island.start()
             }
         } catch (error: RuntimeException) {
             Timber.e(error, "Could not promote workout %s to a foreground service", workoutId)
@@ -113,6 +133,7 @@ class WorkoutForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        island.stop()
         stopUpdater()
         currentWorkoutId = null
         currentWorkoutName = "Workout"
@@ -188,7 +209,8 @@ class WorkoutForegroundService : Service() {
         updateRestWakeLock(initialDeadline.remainingMs(clockNow()))
         val generation = timerGeneration.incrementAndGet()
         running = true
-        timerThread = Thread {
+        // The updater thread reads settings/workout rows; release its ObjectBox readers before it exits (CLAUDE-PHONE-009).
+        timerThread = Thread { com.ironlog.app.data.objectbox.withObjectBoxThreadRelease {
             var consecutiveFailures = 0
             var lastHapticSecond = Int.MIN_VALUE
             var observedRestState = initialRestState
@@ -232,7 +254,7 @@ class WorkoutForegroundService : Service() {
                             .coerceAtMost(Int.MAX_VALUE.toLong())
                             .toInt()
                     }
-                    if ((remaining in 1..5 || remaining > 5 && remaining % 30 == 0) &&
+                    if (remaining in 1..3 &&
                         remaining != lastHapticSecond && hapticsEnabled() &&
                         generation == timerGeneration.get() && sessionOwner.get() === owner &&
                         isSessionActive(workoutId)
@@ -246,11 +268,13 @@ class WorkoutForegroundService : Service() {
                         completionPostedForEndMs = observedDeadline.wallEndMs
                         // Claim the deadline before posting so a process restart or a second
                         // updater cannot emit the same completion alert twice.
-                        val claimed = clearRestDeadlineIfMatches(workoutId, observedDeadline.wallEndMs)
+                        val claimed = clearRestDeadlineIfMatches(workoutId, observedDeadline.wallEndMs, observedRestState.revision)
                         if (claimed) {
                             releaseRestWakeLock()
                             if (-remainingMs <= REST_ALERT_GRACE_MS) {
                                 WorkoutNotificationBridge.showRestComplete(this, workoutId)
+                                // Same single claimed completion drives the island expansion / optional takeover.
+                                island.onRestComplete()
                             }
                             if (running && generation == timerGeneration.get() && isSessionActive(workoutId)) {
                                 notificationManager.notify(
@@ -258,8 +282,8 @@ class WorkoutForegroundService : Service() {
                                     buildNotification(workoutId, workoutName, startMs),
                                 )
                             }
-                            observedDeadline = WorkoutTimerDeadline(0L, 0L, now.bootCount)
-                            observedRestState = WorkoutPersistedRestState(deadline = observedDeadline)
+                            observedRestState = readRestState()
+                            observedDeadline = observedRestState.deadline ?: WorkoutTimerDeadline(0L, 0L, now.bootCount)
                         } else {
                             // +30 may have won the compare-and-clear race. Preserve/renew the
                             // new deadline's wake lock instead of releasing it with the old one.
@@ -308,7 +332,7 @@ class WorkoutForegroundService : Service() {
                     }
                 }
             }
-        }.also {
+        } }.also {
             it.name = "IronLogWorkoutNotification"
             it.isDaemon = true
             it.start()
@@ -329,6 +353,7 @@ class WorkoutForegroundService : Service() {
     }
 
     private fun terminate(removeNotification: Boolean, startId: Int? = null) {
+        island.stop()
         stopUpdater()
         currentWorkoutId = null
         currentWorkoutName = "Workout"
@@ -348,7 +373,6 @@ class WorkoutForegroundService : Service() {
         readSettingString("active_workout_id") == workoutId
 
     private fun ensureChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         if (notificationManager.getNotificationChannel(CHANNEL_ID) == null) {
             notificationManager.createNotificationChannel(
                 NotificationChannel(
@@ -391,7 +415,7 @@ class WorkoutForegroundService : Service() {
             requestCode(workoutId, 0),
             Intent(this, NotificationEntryActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                data = Uri.parse("ironlog://workout/${Uri.encode(workoutId)}/open")
+                data = "ironlog://workout/${Uri.encode(workoutId)}/open".toUri()
                 putExtra(NotificationEntryActivity.EXTRA_NAVIGATE_TO_WORKOUT, true)
                 putExtra(NotificationEntryActivity.EXTRA_WORKOUT_ID, workoutId)
             },
@@ -418,17 +442,26 @@ class WorkoutForegroundService : Service() {
             builder.setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
         }
         if (restActive) {
-            builder.addAction(0, "Skip", workoutRestActionIntent(
+            builder.addAction(0, "Pause", workoutRestActionIntent(
                 workoutId,
-                NotificationActionRouter.Actions.SKIP_REST,
+                NotificationActionRouter.Actions.PAUSE_REST,
                 1,
                 deadline.wallEndMs,
+                restState.revision,
             ))
             builder.addAction(0, "+30s", workoutRestActionIntent(
                 workoutId,
                 NotificationActionRouter.Actions.ADD_30S,
                 2,
                 deadline.wallEndMs,
+                restState.revision,
+            ))
+        } else if (restPaused) {
+            builder.addAction(0, "Resume", workoutRestActionIntent(
+                workoutId, NotificationActionRouter.Actions.RESUME_REST, 4, 0L, restState.revision,
+            ))
+            builder.addAction(0, "Skip", workoutRestActionIntent(
+                workoutId, NotificationActionRouter.Actions.SKIP_REST, 5, 0L, restState.revision,
             ))
         }
         builder.addAction(0, "Finish", workoutActionActivityIntent(workoutId, NotificationActionRouter.Actions.FINISH_WORKOUT, 3))
@@ -441,9 +474,7 @@ class WorkoutForegroundService : Service() {
             requestCode(workoutId, actionIndex),
             Intent(this, NotificationEntryActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                data = Uri.parse(
-                    "ironlog://workout/${Uri.encode(workoutId)}/action/${Uri.encode(actionId)}"
-                )
+                data = "ironlog://workout/${Uri.encode(workoutId)}/action/${Uri.encode(actionId)}".toUri()
                 putExtra(NotificationEntryActivity.EXTRA_NAVIGATE_TO_WORKOUT, true)
                 putExtra(NotificationEntryActivity.EXTRA_WORKOUT_ID, workoutId)
                 putExtra(NotificationEntryActivity.EXTRA_ACTION_ID, actionId)
@@ -456,23 +487,53 @@ class WorkoutForegroundService : Service() {
         actionId: String,
         actionIndex: Int,
         expectedRestEndWallMs: Long,
+        expectedRestRevision: String,
     ): PendingIntent =
         PendingIntent.getBroadcast(
             this,
             requestCode(workoutId, actionIndex),
             Intent(this, WorkoutNotificationActionReceiver::class.java).apply {
                 action = actionId
-                data = Uri.parse(
-                    "ironlog://workout/${Uri.encode(workoutId)}/rest/$actionIndex/$expectedRestEndWallMs"
-                )
+                data = "ironlog://workout/${Uri.encode(workoutId)}/rest/$actionIndex/$expectedRestEndWallMs/${Uri.encode(expectedRestRevision)}".toUri()
                 putExtra(WorkoutNotificationActionReceiver.EXTRA_WORKOUT_ID, workoutId)
                 putExtra(WorkoutNotificationActionReceiver.EXTRA_REST_END_WALL_MS, expectedRestEndWallMs)
+                putExtra(WorkoutNotificationActionReceiver.EXTRA_REST_REVISION, expectedRestRevision)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
+    /** Island "Open": same entry route as tapping the notification. Allowed from background while our overlay is visible. */
+    private fun openWorkoutFromIsland() {
+        val workoutId = currentWorkoutId ?: return
+        runCatching {
+            startActivity(Intent(this, NotificationEntryActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                data = "ironlog://workout/${Uri.encode(workoutId)}/open".toUri()
+                putExtra(NotificationEntryActivity.EXTRA_NAVIGATE_TO_WORKOUT, true)
+                putExtra(NotificationEntryActivity.EXTRA_WORKOUT_ID, workoutId)
+            })
+        }.onFailure { Timber.w(it, "Workout island could not open the workout") }
+    }
+
+    /** Island +30s / Skip: the existing revision-guarded broadcast, so a stale tap cannot revive a finished rest. */
+    private fun sendIslandRestAction(rest: ActiveWorkoutLive, actionId: String, actionIndex: Int) {
+        val workoutId = rest.workoutId ?: return
+        val deadline = rest.restDeadline ?: return
+        if (workoutId != currentWorkoutId || rest.restRemainingMs(WorkoutTimerClock.now(this)) <= 0L) return
+        Thread {
+            com.ironlog.app.data.objectbox.withObjectBoxThreadRelease {
+                runCatching {
+                    val state = readRestState()
+                    if (state.revision != rest.restRevision || state.deadline?.wallEndMs != deadline.wallEndMs ||
+                        currentWorkoutId != workoutId) return@runCatching
+                    workoutRestActionIntent(workoutId, actionId, actionIndex, deadline.wallEndMs, rest.restRevision).send()
+                }.onFailure { Timber.w(it, "Workout island rest action %s failed", actionId) }
+            }
+        }.apply { name = "IronLogIslandAction"; isDaemon = true }.start()
+    }
+
     private fun requestCode(workoutId: String, actionIndex: Int): Int =
-        7_000 + (workoutId.hashCode().and(0x0fff) * 4) + actionIndex
+        7_000 + (workoutId.hashCode().and(0x0fff) * 8) + actionIndex
 
     private fun readSettingString(key: String): String? =
         settingsBox.query(AppSettingEntity_.key.equal(key)).build().use { it.findFirst() }?.value
@@ -488,23 +549,27 @@ class WorkoutForegroundService : Service() {
             ),
             pausedRemainingMs = value(WorkoutTimerSettingKeys.REST_PAUSED_REMAINING_MS)
                 ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
+            revision = value(WorkoutTimerSettingKeys.REST_REVISION)?.takeIf { it.isNotBlank() }
+                ?: advanceRestRevision(settingsBox, System.currentTimeMillis()),
         )
     }
 
     private fun readRestDeadline(): WorkoutTimerDeadline =
         readRestState().deadline ?: WorkoutTimerDeadline(0L, 0L, -1)
 
-    private fun clearRestDeadlineIfMatches(workoutId: String, expectedEndMs: Long): Boolean =
+    private fun clearRestDeadlineIfMatches(workoutId: String, expectedEndMs: Long, expectedRevision: String): Boolean =
         ObjectBox.store.callInTx {
             if (readSettingString("active_workout_id") != workoutId) return@callInTx false
             val row = settingsBox.query(AppSettingEntity_.key.equal(WorkoutTimerSettingKeys.REST_END_WALL_MS))
                 .build().use { it.findFirst() } ?: return@callInTx false
             if (row.value.toLongOrNull() != expectedEndMs) return@callInTx false
+            if (readSettingString(WorkoutTimerSettingKeys.REST_REVISION) != expectedRevision) return@callInTx false
             val nowMs = System.currentTimeMillis()
             putTimerSetting(WorkoutTimerSettingKeys.REST_END_WALL_MS, 0L, nowMs)
             putTimerSetting(WorkoutTimerSettingKeys.REST_END_ELAPSED_MS, 0L, nowMs)
             putTimerSetting(WorkoutTimerSettingKeys.REST_BOOT_COUNT, -1L, nowMs)
             putTimerSetting(WorkoutTimerSettingKeys.REST_PAUSED_REMAINING_MS, 0L, nowMs)
+            advanceRestRevision(settingsBox, nowMs)
             true
         }
 
@@ -622,6 +687,7 @@ class WorkoutForegroundService : Service() {
 
     @Suppress("DEPRECATION")
     private fun triggerCountdownHaptic(secondsRemaining: Int) {
+        if (secondsRemaining !in 1..3 || !com.ironlog.app.util.systemHapticsEnabled(this)) return
         val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
         } else {
@@ -632,15 +698,9 @@ class WorkoutForegroundService : Service() {
             1 -> 40L to 255
             2 -> 30L to 220
             3 -> 22L to 180
-            4 -> 16L to 140
-            5 -> 12L to 100
             else -> 18L to 150
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            runCatching { vibrator.vibrate(VibrationEffect.createOneShot(duration, amplitude)) }
-        } else {
-            runCatching { vibrator.vibrate(duration) }
-        }
+        runCatching { vibrator.vibrate(VibrationEffect.createOneShot(duration, amplitude)) }
     }
 
     companion object {
@@ -693,23 +753,19 @@ class WorkoutForegroundService : Service() {
 
         fun isWorkoutNotificationAvailable(context: Context): Boolean {
             if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val manager = context.getSystemService(NotificationManager::class.java)
-                val channel = manager.getNotificationChannel(CHANNEL_ID)
-                if (channel?.importance == NotificationManager.IMPORTANCE_NONE) return false
-            }
+            val manager = context.getSystemService(NotificationManager::class.java)
+            val channel = manager.getNotificationChannel(CHANNEL_ID)
+            if (channel?.importance == NotificationManager.IMPORTANCE_NONE) return false
             return true
         }
 
         fun isRestCompletionNotificationAvailable(context: Context): Boolean {
             if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WorkoutNotificationBridge.ensureRestCompleteChannel(context)
-                val manager = context.getSystemService(NotificationManager::class.java)
-                if (manager.getNotificationChannel(WorkoutNotificationBridge.REST_COMPLETE_CHANNEL_ID)
-                        ?.importance == NotificationManager.IMPORTANCE_NONE
-                ) return false
-            }
+            WorkoutNotificationBridge.ensureRestCompleteChannel(context)
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (manager.getNotificationChannel(WorkoutNotificationBridge.REST_COMPLETE_CHANNEL_ID)
+                    ?.importance == NotificationManager.IMPORTANCE_NONE
+            ) return false
             return true
         }
 
@@ -720,6 +776,7 @@ class WorkoutForegroundService : Service() {
                 if (readActiveWorkoutId() != workoutId) return@runInTx
                 val box = ObjectBox.store.boxFor(AppSettingEntity::class.java)
                 val nowMs = System.currentTimeMillis()
+                advanceRestRevision(box, nowMs)
                 listOf(
                     WorkoutTimerSettingKeys.REST_END_WALL_MS to 0L,
                     WorkoutTimerSettingKeys.REST_END_ELAPSED_MS to 0L,
@@ -758,6 +815,7 @@ class WorkoutForegroundService : Service() {
             val applied = ObjectBox.store.callInTx {
                 if (readActiveWorkoutId() != workoutId) return@callInTx false
                 val box = ObjectBox.store.boxFor(AppSettingEntity::class.java)
+                advanceRestRevision(box, now.wallTimeMs)
                 listOf(
                     WorkoutTimerSettingKeys.REST_END_WALL_MS to deadline.wallEndMs,
                     WorkoutTimerSettingKeys.REST_END_ELAPSED_MS to deadline.elapsedEndMs,
@@ -803,6 +861,7 @@ class WorkoutForegroundService : Service() {
                     ),
                     pausedRemainingMs = value(WorkoutTimerSettingKeys.REST_PAUSED_REMAINING_MS)
                         ?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L,
+                    revision = value(WorkoutTimerSettingKeys.REST_REVISION).orEmpty(),
                 )
             } ?: return null
             val now = WorkoutTimerClock.now(context)
@@ -812,6 +871,7 @@ class WorkoutForegroundService : Service() {
             return WorkoutPersistedRestState(
                 deadline = activeDeadline,
                 pausedRemainingMs = if (activeDeadline == null) persisted.pausedRemainingMs else 0L,
+                revision = persisted.revision,
             )
         }
 
@@ -842,10 +902,12 @@ class WorkoutForegroundService : Service() {
                             WorkoutTimerSettingKeys.START_ELAPSED_MS,
                             WorkoutTimerSettingKeys.START_BOOT_COUNT,
                             "active_workout_set_label",
+                            "active_workout_set_progress",
                             WorkoutTimerSettingKeys.REST_END_WALL_MS,
                             WorkoutTimerSettingKeys.REST_END_ELAPSED_MS,
                             WorkoutTimerSettingKeys.REST_BOOT_COUNT,
                             WorkoutTimerSettingKeys.REST_PAUSED_REMAINING_MS,
+                            WorkoutTimerSettingKeys.REST_REVISION,
                             "active_workout_intended_date",
                         )
                         if (activeId.isNotBlank()) {

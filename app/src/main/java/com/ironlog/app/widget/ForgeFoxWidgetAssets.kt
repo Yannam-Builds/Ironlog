@@ -20,4 +20,24 @@ object ForgeFoxWidgetAssets {
         WidgetVisualState.COMEBACK -> R.drawable.forgefox_widget_comeback
         WidgetVisualState.MISSION_COMPLETE -> R.drawable.forgefox_widget_mission_complete
     }
+    @DrawableRes
+    internal fun trainingPoseFor(state: WidgetVisualState): Int = when (state) {
+        WidgetVisualState.ACTIVE_STREAK -> R.drawable.forgefox_22_dumbbell
+        WidgetVisualState.AT_RISK -> R.drawable.forgefox_27_repair_streak
+        WidgetVisualState.WORKOUT_SOON -> R.drawable.forgefox_29_checking_watch
+        WidgetVisualState.WORKOUT_DONE -> R.drawable.forgefox_24_tired_towel
+        WidgetVisualState.RECOVERY_DAY -> R.drawable.forgefox_28_rest_blanket
+        WidgetVisualState.EARLY_WORKOUT -> R.drawable.forgefox_07_determined
+        WidgetVisualState.NO_EXCUSES -> R.drawable.forgefox_30_coach_arms_crossed
+        WidgetVisualState.NEW_PB -> R.drawable.forgefox_25_trophy_medal
+        WidgetVisualState.COMEBACK -> R.drawable.forgefox_18_fist_pump
+        WidgetVisualState.MISSION_COMPLETE -> R.drawable.forgefox_32_level_up
+    }
+
+    @DrawableRes
+    internal fun artworkFor(state: WidgetVisualState, appearance: WidgetAppearance): Int? = when (appearance) {
+        WidgetAppearance.CLASSIC -> mascotFor(state)
+        WidgetAppearance.TRAINING -> trainingPoseFor(state)
+        WidgetAppearance.DATA_ONLY -> null
+    }
 }

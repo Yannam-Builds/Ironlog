@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class IronLedgerEngineTest {
-    private val engine = IronLedgerEngine()
+    private val engine = IronLedgerEngine(java.time.ZoneOffset.UTC, java.time.Clock.fixed(java.time.Instant.parse("2026-05-31T12:00:00Z"), java.time.ZoneOffset.UTC))
 
     private fun set(
         id: String,

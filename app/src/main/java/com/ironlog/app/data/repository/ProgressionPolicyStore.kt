@@ -9,7 +9,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-private const val IRONLOG_SETTINGS_KEY = "ironlog_settings"
+internal const val IRONLOG_SETTINGS_KEY = "ironlog_settings"
 
 fun programProgressionRulesKey(planId: String): String = "program_rules:$planId"
 fun exerciseProgressionOverrideKey(planExerciseId: String): String = "ex_prog:$planExerciseId"

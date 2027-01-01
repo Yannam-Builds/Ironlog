@@ -1,5 +1,13 @@
 # IronLog ProGuard / R8 rules
 
+# Replay v1 is a strict cross-language JSON protocol. Gson reads these DTO fields
+# reflectively; changing/removing them breaks signed builds while debug still works.
+-keep class com.ironlog.app.ui.screens.cardio.replay.ReplaySummary { *; }
+-keep class com.ironlog.app.ui.screens.cardio.replay.ReplayObservation { *; }
+-keep class com.ironlog.app.ui.screens.cardio.replay.ReplayEdge { *; }
+-keep class com.ironlog.app.ui.screens.cardio.replay.ReplayInterval { *; }
+-keep class com.ironlog.app.ui.screens.cardio.replay.ReplayEvidence { *; }
+
 # ── ObjectBox ────────────────────────────────────────────────────────────────
 -keep class io.objectbox.** { *; }
 -dontwarn io.objectbox.**

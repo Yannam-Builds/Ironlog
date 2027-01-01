@@ -1,5 +1,7 @@
 package com.ironlog.app.ui.theme
 
+import com.ironlog.app.util.commitChecked
+import androidx.core.content.edit
 import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,7 +14,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-val LocalSpacingScale = staticCompositionLocalOf { SpacingSettings.DEFAULT }
+val LocalSpacingScale = staticCompositionLocalOf { SpacingSettings.FIRST_INSTALL }
 val LocalCardSpacingScale = staticCompositionLocalOf<Float?> { null }
 val LocalPaddingSpacingScale = staticCompositionLocalOf<Float?> { null }
 val LocalContentSpacingScale = staticCompositionLocalOf<Float?> { null }
@@ -22,11 +24,11 @@ object SpacingRuntime {
     fun store(context: Context): SpacingStore = instance ?: synchronized(this) {
         instance ?: SpacingStore(object : SpacingStorage {
             private val preferences = context.applicationContext.getSharedPreferences(AppearancePreferenceKeys.FILE, Context.MODE_PRIVATE)
-            override fun read(): Any? = preferences.all[AppearancePreferenceKeys.GLOBAL_SPACING]
+            override fun read(): Any = preferences.all[AppearancePreferenceKeys.GLOBAL_SPACING] ?: SpacingSettings.FIRST_INSTALL
             override fun write(scale: Float) {
                 val before = SpacingSettings.normalize(read())
-                if (!preferences.edit().putFloat(AppearancePreferenceKeys.GLOBAL_SPACING, scale).commit()) {
-                    preferences.edit().putFloat(AppearancePreferenceKeys.GLOBAL_SPACING, before).apply()
+                if (!preferences.commitChecked { putFloat(AppearancePreferenceKeys.GLOBAL_SPACING, scale) }) {
+                    preferences.edit { putFloat(AppearancePreferenceKeys.GLOBAL_SPACING, before) }
                     error("Spacing could not be saved. Please try again.")
                 }
             }
@@ -42,8 +44,8 @@ object SpacingRuntime {
             override fun read(): Any = role.initialValue(preferences.all)
             override fun write(scale: Float) {
                 val before = read() as Float
-                if (!preferences.edit().putFloat(role.preferenceKey, scale).commit()) {
-                    preferences.edit().putFloat(role.preferenceKey, before).apply()
+                if (!preferences.commitChecked { putFloat(role.preferenceKey, scale) }) {
+                    preferences.edit { putFloat(role.preferenceKey, before) }
                     error("Spacing could not be saved. Please try again.")
                 }
             }

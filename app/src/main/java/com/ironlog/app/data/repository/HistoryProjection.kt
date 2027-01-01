@@ -21,12 +21,13 @@ fun projectHistory(
     sets: List<WorkoutSetEntity>,
     exercises: List<ExerciseEntity>,
     exerciseMuscles: List<ExerciseMuscleEntity> = emptyList(),
+    includeActiveWorkoutUid: String? = null,
 ): List<HistoryEntry> {
     val exercisesById = exercises.associateBy { it.uid }
     val linksByWorkout = workoutExercises.groupBy { it.workoutUid }
     val setsByLink = sets.groupBy { it.workoutExerciseUid }
     val musclesByExercise = exerciseMuscles.groupBy { it.exerciseUid }
-    return workouts.filter { it.status == "completed" }
+    return workouts.filter { it.status == "completed" || (it.status == "active" && it.uid == includeActiveWorkoutUid) }
         .sortedWith(compareByDescending<WorkoutEntity> { it.startedAt }.thenBy { it.uid })
         .map { workout ->
             HistoryEntry(

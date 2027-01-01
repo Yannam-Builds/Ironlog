@@ -37,6 +37,23 @@ import java.time.LocalTime
 import java.time.ZoneId
 import kotlin.math.max
 import kotlin.math.roundToInt
+import com.ironlog.app.domain.training.PreviousPerformanceContext
+import com.ironlog.app.domain.training.PreviousPerformanceScope
+import com.ironlog.app.domain.training.PreviousPerformanceCandidate
+import com.ironlog.app.domain.training.PreviousPerformancePolicy
+import com.ironlog.app.domain.training.TrainingSetPolicy
+import com.ironlog.app.ui.model.HistoryExercise
+import com.ironlog.app.ui.model.HistoryExerciseSet
+
+data class PlanSwapTarget(val rowUid: String, val exerciseUid: String)
+
+data class UnfinishedStrengthSession(
+    val uid: String,
+    val name: String,
+    val startedAt: Long,
+    val setCount: Long,
+    val exerciseCount: Int,
+)
 
 data class PostWorkoutMetricsResult(
     val newlyRecorded: Boolean,
@@ -49,6 +66,8 @@ data class LastExerciseSession(
     val notes: String,
     val workoutId: String,
     val workoutExerciseId: String,
+    val planDayUid: String? = null,
+    val imported: Boolean = false,
 )
 
 class WorkoutRepository(
@@ -64,7 +83,38 @@ class WorkoutRepository(
     private val exerciseMusclesBox get() = boxStore.boxFor(ExerciseMuscleEntity::class.java)
     private val settingsBox get() = boxStore.boxFor(AppSettingEntity::class.java)
 
-    suspend fun startWorkoutFromPlanDay(planDayId: String): WorkoutEntity = withContext(Dispatchers.IO) {
+    /** Read-only recovery inventory, including legacy rows whose active pointer was lost. */
+    suspend fun unfinishedStrengthSessions(): List<UnfinishedStrengthSession> = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
+        boxStore.callInReadTx {
+            workoutsBox.query(WorkoutEntity_.status.equal("active")).orderDesc(WorkoutEntity_.startedAt)
+                .build().use { it.find() }.map { workout ->
+                    val rowIds = workoutExercisesBox.query(WorkoutExerciseEntity_.workoutUid.equal(workout.uid))
+                        .build().use { it.find() }.map { it.uid }.toTypedArray()
+                    val count = if (rowIds.isEmpty()) 0L else workoutSetsBox
+                        .query(WorkoutSetEntity_.workoutExerciseUid.oneOf(rowIds)).build().use { it.count() }
+                    UnfinishedStrengthSession(workout.uid, workout.name.ifBlank { "Unfinished workout" }, workout.startedAt, count, rowIds.size)
+                }
+        }
+    }
+
+    /** Explicit selection restores navigation ownership; no workout, exercise or set is rewritten. */
+    suspend fun resumeUnfinishedStrength(uid: String) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
+        requireNonEmpty(uid, "workoutId")
+        boxStore.runInTx {
+            val workout = findWorkoutByUidOrThrow(uid)
+            check(workout.status == "active") { "This workout has already ended." }
+            requireNoActiveCardio()
+            val current = settingsRepository.getStringBlocking("active_workout_id")?.takeIf { it.isNotBlank() }
+            if (current != uid) {
+                val other = current?.let { owner -> workoutsBox.query(WorkoutEntity_.uid.equal(owner))
+                    .build().use { it.findFirst() } }
+                check(other?.status != "active") { "Resume or finish your current strength workout first." }
+                writeActiveWorkoutSettings(uid, workout.planDayUid, workout.name.ifBlank { "Unfinished workout" }, System.currentTimeMillis())
+            }
+        }
+    }
+
+    suspend fun startWorkoutFromPlanDay(planDayId: String): WorkoutEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(planDayId, "planDayId")
         val now = System.currentTimeMillis()
         val startedAt = readIntendedWorkoutStartMs(now)
@@ -99,16 +149,16 @@ class WorkoutRepository(
             }
         }
         boxStore.runInTx {
+            requireNoActiveCardio()
             workoutsBox.put(workout)
             if (workoutExerciseRows.isNotEmpty()) workoutExercisesBox.put(workoutExerciseRows)
             writeActiveWorkoutSettings(workout.uid, planDayId, planDay.name.ifBlank { "Workout" }, now)
         }
-        // active_workout_start_ms is NOT written here — the timer only begins when the
-        // first set is logged (see ActiveWorkoutViewModel.startTimerOnFirstSet).
+        // The workout timer starts when a set is logged.
         workout
     }
 
-    suspend fun startEmptyWorkout(name: String): WorkoutEntity = withContext(Dispatchers.IO) {
+    suspend fun startEmptyWorkout(name: String): WorkoutEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(name, "name")
         val now = System.currentTimeMillis()
         val startedAt = readIntendedWorkoutStartMs(now)
@@ -121,11 +171,21 @@ class WorkoutRepository(
             updatedAt = now
         }
         boxStore.runInTx {
+            requireNoActiveCardio()
             workoutsBox.put(workout)
             writeActiveWorkoutSettings(workout.uid, null, name.trim(), now)
         }
         // active_workout_start_ms is NOT written here — timer starts on first set.
         workout
+    }
+
+    private fun requireNoActiveCardio() {
+        val activeStatuses = com.ironlog.app.domain.cardio.CardioStatus.entries
+            .filter { it != com.ironlog.app.domain.cardio.CardioStatus.COMPLETED && it != com.ironlog.app.domain.cardio.CardioStatus.DISCARDED }
+            .map { it.name }.toTypedArray()
+        val active = boxStore.boxFor(com.ironlog.app.data.objectbox.CardioSessionEntity::class.java)
+            .query(com.ironlog.app.data.objectbox.CardioSessionEntity_.status.oneOf(activeStatuses)).build().use { it.count() > 0 }
+        check(!active) { "Return to or explicitly finish/discard your current cardio activity before starting strength." }
     }
 
     private suspend fun readIntendedWorkoutStartMs(now: Long): Long {
@@ -143,7 +203,7 @@ class WorkoutRepository(
         }.getOrDefault(now)
     }
 
-    suspend fun addExerciseToWorkout(workoutId: String, exerciseId: String): WorkoutExerciseEntity = withContext(Dispatchers.IO) {
+    suspend fun addExerciseToWorkout(workoutId: String, exerciseId: String): WorkoutExerciseEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(workoutId, "workoutId")
         requireNonEmpty(exerciseId, "exerciseId")
         boxStore.callInTx {
@@ -167,19 +227,46 @@ class WorkoutRepository(
         }
     }
 
-    suspend fun swapWorkoutExercise(workoutExerciseId: String, newExerciseId: String): WorkoutExerciseEntity = withContext(Dispatchers.IO) {
+    suspend fun swapWorkoutExercise(
+        workoutExerciseId: String,
+        newExerciseId: String,
+        expectedWorkoutId: String,
+        expectedExerciseId: String,
+        planTarget: PlanSwapTarget? = null,
+    ): WorkoutExerciseEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(workoutExerciseId, "workoutExerciseId")
         requireNonEmpty(newExerciseId, "newExerciseId")
-        val row = findWorkoutExerciseByUidOrThrow(workoutExerciseId)
-        val exercise = findExerciseByUidOrThrow(newExerciseId)
-        row.exercise.target = exercise
-        row.exerciseUid = exercise.uid
-        row.updatedAt = System.currentTimeMillis()
-        workoutExercisesBox.put(row)
-        row
+        boxStore.callInTx {
+            val row = findWorkoutExerciseByUidOrThrow(workoutExerciseId)
+            val workout = findWorkoutByUidOrThrow(expectedWorkoutId)
+            check(workout.status == "active" && row.workoutUid == workout.uid && row.exerciseUid == expectedExerciseId) {
+                "This exercise changed. Reopen its card and try again."
+            }
+            check(workoutSetsBox.query(WorkoutSetEntity_.workoutExerciseUid.equal(row.uid)).build().use { it.count() } == 0L) {
+                "This exercise has logged sets. Add the replacement separately to keep them."
+            }
+            val exercise = findExerciseByUidOrThrow(newExerciseId)
+            val now = System.currentTimeMillis()
+            if (planTarget != null) {
+                val planRow = planExercisesBox.query(PlanExerciseEntity_.uid.equal(planTarget.rowUid)).build().use { it.findFirst() }
+                check(planRow != null && !workout.planDayUid.isNullOrBlank() &&
+                    planRow.planDayUid == workout.planDayUid && planRow.exerciseUid == planTarget.exerciseUid) {
+                    "This plan changed. Reopen the workout or swap for this session only."
+                }
+                planRow.exercise.target = exercise
+                planRow.exerciseUid = exercise.uid
+                planRow.updatedAt = now
+                planExercisesBox.put(planRow)
+            }
+            row.exercise.target = exercise
+            row.exerciseUid = exercise.uid
+            row.updatedAt = now
+            workoutExercisesBox.put(row)
+            row
+        }
     }
 
-    suspend fun updateWorkoutExerciseSuperset(workoutExerciseId: String, group: String?): WorkoutExerciseEntity = withContext(Dispatchers.IO) {
+    suspend fun updateWorkoutExerciseSuperset(workoutExerciseId: String, group: String?): WorkoutExerciseEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(workoutExerciseId, "workoutExerciseId")
         boxStore.callInTx {
         val row = findWorkoutExerciseByUidOrThrow(workoutExerciseId)
@@ -190,7 +277,7 @@ class WorkoutRepository(
         }
     }
 
-    suspend fun persistExerciseOrder(workoutExerciseIds: List<String>) = withContext(Dispatchers.IO) {
+    suspend fun persistExerciseOrder(workoutExerciseIds: List<String>) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         val now = System.currentTimeMillis()
         boxStore.runInTx {
             workoutExerciseIds.forEachIndexed { index, uid ->
@@ -202,7 +289,7 @@ class WorkoutRepository(
         }
     }
 
-    suspend fun removeExerciseFromWorkout(workoutExerciseId: String) = withContext(Dispatchers.IO) {
+    suspend fun removeExerciseFromWorkout(workoutExerciseId: String) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(workoutExerciseId, "workoutExerciseId")
         val workoutExercise = findWorkoutExerciseByUidOrThrow(workoutExerciseId)
         val sets = getSetsForWorkoutExercise(workoutExerciseId)
@@ -211,40 +298,42 @@ class WorkoutRepository(
         Unit
     }
 
-    suspend fun addSet(workoutExerciseId: String, input: SetInput): WorkoutSetEntity = withContext(Dispatchers.IO) {
+    suspend fun addSet(workoutExerciseId: String, input: SetInput): WorkoutSetEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(workoutExerciseId, "workoutExerciseId")
         requireNumberMin(input.weight ?: 0.0, 0.0, "weight")
         requireNumberMin(input.reps ?: 0.0, 0.0, "reps")
         requireNumberMin(input.restSeconds ?: 0, 0.0, "restSeconds")
-        val workoutExercise = findWorkoutExerciseByUidOrThrow(workoutExerciseId)
-        val now = System.currentTimeMillis()
-        val count = workoutSetsBox.query(WorkoutSetEntity_.workoutExerciseUid.equal(workoutExerciseId)).build().use { it.count().toInt() }
-        val created = WorkoutSetEntity().apply {
-            uid = input.uid?.takeIf { it.isNotBlank() } ?: uid
-              this.workoutExercise.targetId = workoutExercise.objectBoxId
-            this.workoutExerciseUid = workoutExercise.uid
-            setIndex = count + 1
-            weight = input.weight ?: 0.0
-            reps = input.reps ?: 0.0
-            rpe = input.rpe
-            rir = input.rir
-            restSeconds = input.restSeconds ?: 0
-            isWarmup = input.isWarmup == true
-            isDropset = input.isDropset == true
-            isAmrap = input.isAmrap == true
-            toFailure = input.toFailure == true
-            notes = input.notes.orEmpty()
-            completedAt = input.completedAt ?: now
-            createdAt = now
-            updatedAt = now
+        boxStore.callInTx {
+            val workoutExercise = findWorkoutExerciseByUidOrThrow(workoutExerciseId)
+            val now = System.currentTimeMillis()
+            val count = workoutSetsBox.query(WorkoutSetEntity_.workoutExerciseUid.equal(workoutExerciseId)).build().use { it.count().toInt() }
+            val created = WorkoutSetEntity().apply {
+                uid = input.uid?.takeIf { it.isNotBlank() } ?: uid
+                this.workoutExercise.targetId = workoutExercise.objectBoxId
+                this.workoutExerciseUid = workoutExercise.uid
+                setIndex = count + 1
+                weight = input.weight ?: 0.0
+                reps = input.reps ?: 0.0
+                rpe = input.rpe
+                rir = input.rir
+                restSeconds = input.restSeconds ?: 0
+                isWarmup = input.isWarmup == true
+                isDropset = input.isDropset == true
+                isAmrap = input.isAmrap == true
+                toFailure = input.toFailure == true
+                notes = input.notes.orEmpty()
+                completedAt = input.completedAt ?: now
+                createdAt = now
+                updatedAt = now
+            }
+            workoutSetsBox.put(created)
+            created
         }
-        workoutSetsBox.put(created)
-        created
     }
 
     /** Inserts a stable set at a one-based position and shifts later rows atomically. */
     suspend fun insertSetAt(workoutExerciseId: String, setOrderIndex: Int, input: SetInput): WorkoutSetEntity =
-        withContext(Dispatchers.IO) {
+        withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
             requireNonEmpty(workoutExerciseId, "workoutExerciseId")
             require(setOrderIndex > 0) { "setOrderIndex must be >= 1" }
             requireNumberMin(input.weight ?: 0.0, 0.0, "weight")
@@ -263,7 +352,7 @@ class WorkoutRepository(
                 }
                 created = WorkoutSetEntity().apply {
                     uid = input.uid?.takeIf { it.isNotBlank() } ?: uid
-                      this.workoutExercise.targetId = workoutExercise.objectBoxId
+                    this.workoutExercise.targetId = workoutExercise.objectBoxId
                     workoutExerciseUid = workoutExercise.uid
                     setIndex = setOrderIndex
                     weight = input.weight ?: 0.0
@@ -285,7 +374,7 @@ class WorkoutRepository(
             checkNotNull(created)
         }
 
-    suspend fun updateSet(setId: String, input: SetInput): WorkoutSetEntity = withContext(Dispatchers.IO) {
+    suspend fun updateSet(setId: String, input: SetInput): WorkoutSetEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(setId, "setId")
         boxStore.callInTx {
         val row = findSetByUidOrThrow(setId)
@@ -313,7 +402,7 @@ class WorkoutRepository(
         workoutExerciseId: String,
         setOrderIndex: Int,
         input: SetInput,
-    ): WorkoutSetEntity = withContext(Dispatchers.IO) {
+    ): WorkoutSetEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(workoutExerciseId, "workoutExerciseId")
         require(setOrderIndex > 0) { "setOrderIndex must be >= 1" }
         val row = workoutSetsBox.query(
@@ -323,14 +412,14 @@ class WorkoutRepository(
         updateSet(row.uid, input)
     }
 
-    suspend fun deleteSet(setId: String) = withContext(Dispatchers.IO) {
+    suspend fun deleteSet(setId: String) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(setId, "setId")
         workoutSetsBox.remove(findSetByUidOrThrow(setId))
         Unit
     }
 
     /** Deletes by stable UID and rewrites the remaining durable order in one transaction. */
-    suspend fun deleteSetAndCompact(workoutExerciseId: String, setId: String) = withContext(Dispatchers.IO) {
+    suspend fun deleteSetAndCompact(workoutExerciseId: String, setId: String) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(workoutExerciseId, "workoutExerciseId")
         requireNonEmpty(setId, "setId")
         boxStore.runInTx {
@@ -352,7 +441,7 @@ class WorkoutRepository(
         }
     }
 
-    suspend fun deleteWorkoutExercise(workoutExerciseId: String) = withContext(Dispatchers.IO) {
+    suspend fun deleteWorkoutExercise(workoutExerciseId: String) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         deleteWorkoutExerciseBlocking(workoutExerciseId)
     }
 
@@ -380,7 +469,7 @@ class WorkoutRepository(
         durationSecondsOverride: Int? = null,
         metadata: WorkoutMetadataInput = WorkoutMetadataInput(),
         exerciseNotesByUid: Map<String, String> = emptyMap(),
-    ): WorkoutEntity = withContext(Dispatchers.IO) {
+    ): WorkoutEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(workoutId, "workoutId")
         val now = System.currentTimeMillis()
         boxStore.callInTx {
@@ -404,8 +493,9 @@ class WorkoutRepository(
                     ?: workout.durationSeconds.coerceAtLeast(0)
                 workout.durationSeconds = rawDurationSec.coerceIn(0, 86_400)
                 workout.status = "completed"
-                workout.completedAt = if (workout.startedAt > 0L && now - workout.startedAt >= 86_400_000L) {
-                    workout.startedAt + workout.durationSeconds * 1000L
+                // The wall clock can roll back during an otherwise valid elapsed-time recording.
+                workout.completedAt = if (workout.startedAt > now || (workout.startedAt > 0L && now - workout.startedAt >= 86_400_000L)) {
+                    Math.addExact(workout.startedAt, workout.durationSeconds * 1000L)
                 } else {
                     now
                 }
@@ -417,6 +507,7 @@ class WorkoutRepository(
             if (settingsRepository.getStringBlocking("active_workout_id") == workoutId) {
                 clearActiveWorkoutSettings(workoutId)
             }
+            removeSettings("rest_policy_v1:session:$workoutId")
             workout
         }
     }
@@ -428,7 +519,7 @@ class WorkoutRepository(
     suspend fun clearActiveWorkoutExerciseNotes(
         workoutId: String,
         sanitizedDraftJson: String,
-    ): Int = withContext(Dispatchers.IO) {
+    ): Int = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(workoutId, "workoutId")
         require(sanitizedDraftJson.isNotBlank()) { "sanitizedDraftJson must not be empty" }
         boxStore.callInTx {
@@ -458,7 +549,7 @@ class WorkoutRepository(
         }
     }
 
-    suspend fun abandonWorkout(workoutId: String): WorkoutEntity = withContext(Dispatchers.IO) {
+    suspend fun abandonWorkout(workoutId: String): WorkoutEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(workoutId, "workoutId")
         val now = System.currentTimeMillis()
         boxStore.callInTx {
@@ -466,13 +557,14 @@ class WorkoutRepository(
             check(workout.status != "completed") { "A completed workout cannot be abandoned." }
             if (workout.status != "abandoned") {
                 workout.status = "abandoned"
-                workout.completedAt = now
+                workout.completedAt = maxOf(now, workout.startedAt)
                 workout.updatedAt = now
                 workoutsBox.put(workout)
             }
             if (settingsRepository.getStringBlocking("active_workout_id") == workoutId) {
                 clearActiveWorkoutSettings(workoutId)
             }
+            removeSettings("rest_policy_v1:session:$workoutId")
             workout
         }
     }
@@ -481,7 +573,7 @@ class WorkoutRepository(
         workoutId: String,
         volumeKg: Double,
         hasNewPr: Boolean,
-    ): PostWorkoutMetricsResult = withContext(Dispatchers.IO) {
+    ): PostWorkoutMetricsResult = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(workoutId, "workoutId")
         val markerKey = "workout_post_processed_$workoutId"
         var result = PostWorkoutMetricsResult(newlyRecorded = false, cumulativeVolumeKg = 0.0)
@@ -521,10 +613,12 @@ class WorkoutRepository(
             "active_workout_start_elapsed_ms",
             "active_workout_start_boot_count",
             "active_workout_set_label",
+            "active_workout_set_progress",
             "active_workout_rest_end_ms",
             "active_workout_rest_end_elapsed_ms",
             "active_workout_rest_boot_count",
             "active_workout_rest_paused_remaining_ms",
+            "active_workout_rest_revision",
             "active_workout_intended_date",
         )
     }
@@ -538,10 +632,12 @@ class WorkoutRepository(
             "active_workout_start_elapsed_ms",
             "active_workout_start_boot_count",
             "active_workout_set_label",
+            "active_workout_set_progress",
             "active_workout_rest_end_ms",
             "active_workout_rest_end_elapsed_ms",
             "active_workout_rest_boot_count",
             "active_workout_rest_paused_remaining_ms",
+            "active_workout_rest_revision",
             "active_workout_draft_$workoutId",
             "active_workout_rest_override_$workoutId",
         )
@@ -565,14 +661,10 @@ class WorkoutRepository(
     fun getCompletedWorkoutsFlow(): Flow<List<WorkoutEntity>> =
         observeQuery { workoutsBox.query(WorkoutEntity_.status.equal("completed")).orderDesc(WorkoutEntity_.startedAt).build() }
 
-    suspend fun updateWorkoutMetadata(workoutId: String, input: WorkoutMetadataInput): WorkoutEntity = withContext(Dispatchers.IO) {
+    suspend fun updateWorkoutMetadata(workoutId: String, input: WorkoutMetadataInput): WorkoutEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(workoutId, "workoutId")
         val workout = findWorkoutByUidOrThrow(workoutId)
-        if (input.startedAt != null) {
-            workout.startedAt = input.startedAt
-            if ((workout.completedAt ?: 0L) < workout.startedAt) workout.completedAt = workout.startedAt
-        }
-        if (input.durationSeconds != null) workout.durationSeconds = max(0, input.durationSeconds)
+        workout.editTiming(input.startedAt, input.durationSeconds)
         if (input.rating != null) workout.rating = input.rating
         if (input.notes != null) workout.notes = input.notes
         workout.updatedAt = System.currentTimeMillis()
@@ -580,9 +672,18 @@ class WorkoutRepository(
         workout
     }
 
-    suspend fun createCompletedWorkout(input: CreateCompletedWorkoutInput): WorkoutEntity = withContext(Dispatchers.IO) {
+    suspend fun createCompletedWorkout(input: CreateCompletedWorkoutInput): WorkoutEntity = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         createCompletedWorkoutBlocking(input)
     }
+
+    /** One import is one transaction, including any newly resolved custom exercises. */
+    suspend fun createCompletedWorkouts(inputs: List<CreateCompletedWorkoutInput>): List<WorkoutEntity> = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
+        inputs.forEach(::validateCompletedInput)
+        boxStore.callInTx(java.util.concurrent.Callable { inputs.map(::createCompletedWorkoutBlocking) })
+    }
+
+    suspend fun completedHistorySnapshot(): List<com.ironlog.app.ui.model.HistoryEntry> =
+        HistoryRepository(boxStore).completedSnapshot()
 
     private fun createCompletedWorkoutBlocking(input: CreateCompletedWorkoutInput): WorkoutEntity {
         validateCompletedInput(input)
@@ -686,7 +787,7 @@ class WorkoutRepository(
         input: CreateCompletedWorkoutInput,
         zoneId: ZoneId,
         allowSameDay: Boolean = false,
-    ): com.ironlog.app.data.model.HistoricalWorkoutSaveResult = withContext(Dispatchers.IO) {
+    ): com.ironlog.app.data.model.HistoricalWorkoutSaveResult = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         require(!input.uid.isNullOrBlank()) { "A historical draft needs a stable ID." }
         require(!input.imported) { "Local historical entries are not imports." }
         validateCompletedInput(input)
@@ -797,8 +898,18 @@ class WorkoutRepository(
         }
     }
 
-    suspend fun clearCompletedWorkouts() = withContext(Dispatchers.IO) {
+    suspend fun clearCompletedWorkouts() = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         boxStore.runInTx {
+            val cardioBox = boxStore.boxFor(com.ironlog.app.data.objectbox.CardioSessionEntity::class.java)
+            val completedCardio = cardioBox.query(com.ironlog.app.data.objectbox.CardioSessionEntity_.status.equal("COMPLETED")).build().use { it.find() }
+            if (completedCardio.isNotEmpty()) {
+                val ids = completedCardio.map { it.uid }.toTypedArray()
+                boxStore.boxFor(com.ironlog.app.data.objectbox.CardioTrackPointEntity::class.java)
+                    .query(com.ironlog.app.data.objectbox.CardioTrackPointEntity_.sessionUid.oneOf(ids)).build().use { it.remove() }
+                boxStore.boxFor(com.ironlog.app.data.objectbox.CardioSessionEventEntity::class.java)
+                    .query(com.ironlog.app.data.objectbox.CardioSessionEventEntity_.sessionUid.oneOf(ids)).build().use { it.remove() }
+                cardioBox.remove(completedCardio)
+            }
             val workouts = workoutsBox.query(WorkoutEntity_.status.equal("completed")).build().use { it.find() }
             if (workouts.isEmpty()) return@runInTx
             val workoutIds = workouts.map { it.uid }.toTypedArray()
@@ -817,7 +928,7 @@ class WorkoutRepository(
         }
     }
 
-    suspend fun getWorkoutDetailSnapshot(workoutId: String): WorkoutDetail = withContext(Dispatchers.IO) {
+    suspend fun getWorkoutDetailSnapshot(workoutId: String): WorkoutDetail = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         requireNonEmpty(workoutId, "workoutId")
         val workout = findWorkoutByUidOrThrow(workoutId)
         val exercises = workoutExercisesBox.query(WorkoutExerciseEntity_.workoutUid.equal(workoutId)).order(WorkoutExerciseEntity_.orderIndex).build().use { it.find() }
@@ -835,7 +946,9 @@ class WorkoutRepository(
     suspend fun getLastExerciseSession(
         exerciseId: String,
         now: Instant = Instant.now(),
-    ): LastExerciseSession? = withContext(Dispatchers.IO) {
+        context: PreviousPerformanceContext? = null,
+        scope: PreviousPerformanceScope = PreviousPerformanceScope.ANY_WORKOUT,
+    ): LastExerciseSession? = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         boxStore.callInReadTx {
             val links = workoutExercisesBox.query(WorkoutExerciseEntity_.exerciseUid.equal(exerciseId))
                 .build().use { it.find() }
@@ -850,14 +963,35 @@ class WorkoutRepository(
                     .thenBy { it.workoutUid }.thenBy { it.orderIndex }.thenBy { it.uid },
             )
             for (row in ordered) {
+                val parent = parents.getValue(row.workoutUid)
+                val metadata = HistoricalExerciseSnapshotCodec.decode(row.exerciseSnapshotJson)
+                    ?: findExerciseByUidOrNull(row.exerciseUid)?.let { captureHistoricalExerciseSnapshot(it) }
+                val exercise = HistoryExercise(exerciseId = row.exerciseUid,
+                    name = metadata?.name ?: "Unknown", equipment = metadata?.equipment,
+                    trackingType = metadata?.trackingType, category = metadata?.category,
+                    isBodyweight = metadata?.isBodyweight ?: false,
+                    requiresExternalLoad = metadata?.requiresExternalLoad ?: false)
                 val sets = workoutSetsBox.query(WorkoutSetEntity_.workoutExerciseUid.equal(row.uid))
                     .order(WorkoutSetEntity_.setIndex).build().use { it.find() }.filter { !it.isWarmup }
+                    .filter { it.completedAt == null || it.completedAt!! <= now.toEpochMilli() }
+                    .filter { context == null || TrainingSetPolicy.isValidWorkingSet(exercise,
+                        HistoryExerciseSet(weight = it.weight, reps = it.reps, isWarmup = it.isWarmup,
+                            isDropset = it.isDropset, isAmrap = it.isAmrap, toFailure = it.toFailure)) }
+                if (context != null) {
+                    val candidate = PreviousPerformanceCandidate(parent.uid, row.uid, parent.planDayUid,
+                        parent.startedAt, row.orderIndex,
+                        PreviousPerformanceContext(row.exerciseUid, parent.planDayUid,
+                            TrainingSetPolicy.tracking(exercise), exercise.equipment.orEmpty()), sets, parent.imported)
+                    if (PreviousPerformancePolicy.select(listOf(candidate), context, scope, now.toEpochMilli()) == null) continue
+                }
                 if (sets.isNotEmpty()) return@callInReadTx LastExerciseSession(
                     sets = sets,
                     date = Instant.ofEpochMilli(parents.getValue(row.workoutUid).startedAt).toString(),
                     notes = row.notes,
                     workoutId = row.workoutUid,
                     workoutExerciseId = row.uid,
+                    planDayUid = parent.planDayUid,
+                    imported = parent.imported,
                 )
             }
             null

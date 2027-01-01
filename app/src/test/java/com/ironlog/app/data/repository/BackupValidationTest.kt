@@ -13,6 +13,17 @@ class BackupValidationTest {
     private val repository = ImportExportRepository()
     private fun backup(data: String) = """{"type":"ironlog_watermelon_export","version":1,"data":$data}"""
 
+    @Test fun `runtime filtering cannot turn malformed rows into a safe replacement`() {
+        for (table in listOf("workouts", "workout_exercises", "workout_sets", "app_settings")) {
+            for (invalid in listOf("42", "null", "[]")) {
+                val data = """{"exercises":[{"id":"safe"}],"$table":[$invalid]}"""
+                val preview = repository.previewImportPayload(backup(data))
+                assertFalse("$table $invalid", preview.valid)
+                assertFalse(preview.replacementSafe)
+            }
+        }
+    }
+
     @Test fun `blank workout id cannot pass restore preview`() {
         assertFalse(repository.previewImportPayload(backup("""{"workouts":[{}]}""")).valid)
     }

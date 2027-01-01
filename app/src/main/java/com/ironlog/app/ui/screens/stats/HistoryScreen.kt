@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -80,7 +82,7 @@ import com.ironlog.app.ui.theme.IronLogRadius
 import com.ironlog.app.ui.theme.IronLogType
 import com.ironlog.app.ui.viewmodel.StatsViewModel
 import com.ironlog.app.util.formatVolumeFromKg
-import com.ironlog.app.util.formatWeightFromKg
+import com.ironlog.app.ui.screens.workout.historySetSummary
 import java.time.Instant
 import com.ironlog.app.domain.gamification.parseHistoryInstant
 import java.time.LocalDate
@@ -92,10 +94,8 @@ import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import timber.log.Timber
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 private suspend fun dismissReminderAfterHistoryMutation(context: Context) {
     try {
@@ -110,12 +110,13 @@ private suspend fun dismissReminderAfterHistoryMutation(context: Context) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun HistoryScreen(
     vm: StatsViewModel = viewModel(),
     onOpenProgressPhotos: () -> Unit = {},
     onGoHome: () -> Unit = {},
+    onOpenCardioActivity: (String) -> Unit = {},
 ) {
     val c = useTheme()
     val context = LocalContext.current
@@ -123,7 +124,9 @@ fun HistoryScreen(
     val scope = rememberCoroutineScope()
     val historyRepository = remember { HistoryRepository() }
     val weightUnit = state.weightUnit
-    var editingLog by remember { mutableStateOf<HistoryEntry?>(null) }
+    val cardioHistory by com.ironlog.app.ui.screens.cardio.rememberCardioHistory()
+    var activityFilter by remember { mutableStateOf(com.ironlog.app.domain.cardio.TrainingActivityFilter.ALL) }
+    var editingLog by androidx.compose.runtime.saveable.rememberSaveable(stateSaver = com.ironlog.app.ui.screens.history.HistoryEditSelectionSaver) { mutableStateOf<HistoryEntry?>(null) }
     var historicalDate by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var activeExerciseFilter by remember { mutableStateOf<String?>(null) }
@@ -154,12 +157,18 @@ fun HistoryScreen(
     val allExerciseNames = remember(state.history) {
         state.history.flatMap { it.exercises.map { ex -> ex.name } }.distinct().sorted()
     }
+    val timeline = remember(filteredHistory, cardioHistory.activities, searchQuery, activeExerciseFilter, activityFilter) {
+        val cardio = if (activeExerciseFilter != null) emptyList() else cardioHistory.activities.filter {
+            searchQuery.isBlank() || "${it.title} ${it.session.sport.displayName} ${it.session.startedAt?.timestampEpochMs?.let(java.time.Instant::ofEpochMilli)}".contains(searchQuery.trim(), true)
+        }
+        com.ironlog.app.domain.cardio.TrainingTimelinePolicy.activities(filteredHistory, cardio, activityFilter)
+    }
 
     LazyColumn(Modifier.fillMaxSize().background(c.bg).statusBarsPadding().padding(horizontal = 16.dp), verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(12.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 120.dp)) {
         item {
             Spacer(Modifier.height(appGapDp(16.dp)))
             Text(
-                "WORKOUT LOG",
+                "Workout log",
                 color = c.accent,
                 fontSize = IronLogType.eyebrow.fontSize.sp,
                 fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
@@ -173,12 +182,18 @@ fun HistoryScreen(
                 lineHeight = IronLogType.title.lineHeight.sp,
             )
             Text(
-                if (searchQuery.isBlank()) "${state.history.size} session${if (state.history.size == 1) "" else "s"}"
-                else "${filteredHistory.size} of ${state.history.size} sessions",
+                "${timeline.size} ${if (timeline.size == 1) "activity" else "activities"} in this view",
                 color = c.muted,
                 fontSize = IronLogType.body.fontSize.sp,
             )
             Spacer(Modifier.height(appGapDp(12.dp)))
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.ironlog.app.domain.cardio.TrainingActivityFilter.entries.forEach { filter ->
+                    com.ironlog.app.ui.components.IronLogFilterChip(selected = activityFilter == filter, onClick = { activityFilter = filter; selectedIds = emptySet() },
+                        label = historyActivityFilterLabel(filter))
+                }
+            }
+            cardioHistory.error?.let { Text(it, color = c.danger) }
             TextButton(onClick = { historicalDate = LocalDate.now().toString() }) {
                 Text("Log past workout", color = c.accent)
             }
@@ -252,31 +267,43 @@ fun HistoryScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = appSpacedBy(10.dp)) {
                     Icon(Icons.Outlined.CameraAlt, contentDescription = null, tint = c.accent, modifier = Modifier.size(20.dp))
-                    Text("PROGRESS PHOTOS", color = c.text, fontWeight = FontWeight(IronLogType.body.fontWeight), fontSize = IronLogType.body.fontSize.sp, letterSpacing = 0.8.sp)
+                    Text("Progress photos", color = c.text, fontWeight = FontWeight(IronLogType.body.fontWeight), fontSize = IronLogType.body.fontSize.sp, letterSpacing = 0.8.sp)
                 }
                 Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = c.muted, modifier = Modifier.size(16.dp))
             }
             Spacer(Modifier.height(appGapDp(4.dp)))
         }
-        if (filteredHistory.isEmpty()) {
+        if (timeline.isEmpty()) {
             item {
+                // CLAUDE-PHONE-003: distinguish a genuinely empty history from filters/search hiding entries.
+                val copy = historyEmptyStateCopy(
+                    hasAnyActivity = state.history.isNotEmpty() || cardioHistory.activities.isNotEmpty(),
+                    searchQuery = searchQuery,
+                    activityFilterLabel = activityFilter.takeIf { it != com.ironlog.app.domain.cardio.TrainingActivityFilter.ALL }
+                        ?.let(::historyActivityFilterLabel),
+                    exerciseFilter = activeExerciseFilter,
+                )
                 EmptyState(
                     icon = Icons.AutoMirrored.Outlined.Assignment,
-                    headline = if (searchQuery.isBlank()) "No workouts yet" else "No results for \"$searchQuery\"",
-                    body = if (searchQuery.isBlank()) "Start your first session to see your history here." else "Try a different search term.",
-                    ctaLabel = if (searchQuery.isBlank()) "GO TO TODAY" else "CLEAR SEARCH",
-                    onCta = if (searchQuery.isBlank()) onGoHome else { { searchQuery = "" } },
+                    headline = copy.headline,
+                    body = copy.body,
+                    ctaLabel = copy.ctaLabel,
+                    onCta = if (copy.resetsFilters) { {
+                        searchQuery = ""
+                        activeExerciseFilter = null
+                        activityFilter = com.ironlog.app.domain.cardio.TrainingActivityFilter.ALL
+                    } } else onGoHome,
                 )
             }
         }
         // FIXED: 18 — month-grouped sticky headers
-        val grouped = filteredHistory.groupBy { entry ->
-            val instant = parseHistoryInstant(entry.date) ?: Instant.EPOCH
+        val grouped = timeline.groupBy { entry ->
+            val instant = entry.occurredAt
             if (instant == Instant.EPOCH) "Unknown"
             else DateTimeFormatter.ofPattern("MMMM yyyy").withZone(ZoneId.systemDefault()).format(instant)
         }
         grouped.forEach { (monthLabel, unsortedEntries) ->
-            val entries = unsortedEntries.sortedByDescending { it.date }
+            val entries = unsortedEntries.sortedByDescending { it.occurredAt }
             stickyHeader(key = "header_$monthLabel") {
                 Box(Modifier.fillMaxWidth().background(c.bg).appPadding(horizontal = 16.dp, vertical = 8.dp)) {
                     Text(
@@ -288,8 +315,12 @@ fun HistoryScreen(
                     )
                 }
             }
-            itemsIndexed(entries, key = { _, h -> h.id }) { index, h ->
-                val previousVolume = entries.getOrNull(index + 1)?.volume
+            itemsIndexed(entries, key = { _, activity -> activity.key }) { index, activity ->
+                if (activity is com.ironlog.app.domain.cardio.TrainingActivity.Cardio) {
+                    com.ironlog.app.ui.screens.cardio.CardioHistoryCard(activity.activity, onOpenCardioActivity)
+                } else {
+                val h = (activity as com.ironlog.app.domain.cardio.TrainingActivity.Strength).workout
+                val previousVolume = com.ironlog.app.ui.screens.history.previousComparableWorkout(h, state.history)?.volume
                 val isSelected = h.id in selectedIds
                 HistoryCard(
                     h = h,
@@ -315,6 +346,7 @@ fun HistoryScreen(
                         context.startActivity(Intent.createChooser(intent, "Share workout"))
                     },
                 )
+                }
             }
         }
         if (state.history.isNotEmpty()) {
@@ -335,7 +367,7 @@ fun HistoryScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = { selectedIds = emptySet() }) {
-                    Text("CANCEL", color = c.textOnAccent, fontWeight = FontWeight.Bold, fontSize = IronLogType.body.fontSize.sp)
+                    Text("Cancel", color = c.textOnAccent, fontWeight = FontWeight.Bold, fontSize = IronLogType.body.fontSize.sp)
                 }
                 Text(
                     "${selectedIds.size} selected",
@@ -375,12 +407,12 @@ fun HistoryScreen(
                         }
                     }
                 }) {
-                    Text("DELETE", color = c.danger, fontWeight = FontWeight.Bold)
+                    Text("Delete", color = c.danger, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showBulkDeleteConfirm = false }) {
-                    Text("CANCEL", color = c.muted)
+                    Text("Cancel", color = c.muted)
                 }
             },
             containerColor = c.card,
@@ -395,39 +427,19 @@ fun HistoryScreen(
     }
 
     editingLog?.let { entry ->
-        EditHistoryPanel(
-            entry,
-            onClose = { editingLog = null },
-            onSave = { updated ->
-                scope.launch {
-                    historyRepository.updateWorkout(
-                        uid = updated.id,
-                        startedAt = parseHistoryDateTimeMillis(updated.date),
-                        durationSeconds = updated.duration,
-                        rating = updated.rating,
-                        updateRating = true,
-                        notes = updated.summaryText,
-                        updateNotes = true,
-                    )
-                    dismissReminderAfterHistoryMutation(context)
-                    editingLog = null
-                    vm.refresh()
-                }
-            },
-            onDelete = {
-                scope.launch {
-                    historyRepository.deleteWorkout(entry.id)
-                    dismissReminderAfterHistoryMutation(context)
-                    editingLog = null
-                    vm.refresh()
-                }
-            },
+        com.ironlog.app.ui.screens.history.HistoricalWorkoutEntryHost(
+            initialDate = entry.date.take(10), weightUnit = weightUnit, editingEntry = entry,
+            onDismiss = { editingLog = null; vm.refresh() },
         )
     }
 
     // FIXED: 20 — Clear All History AlertDialog moved to SettingsScreen
 
     if (showExerciseFilterSheet) {
+        var filterQuery by remember { mutableStateOf("") }
+        val visibleExerciseNames = remember(allExerciseNames, filterQuery) {
+            allExerciseNames.filter { it.contains(filterQuery.trim(), ignoreCase = true) }
+        }
         androidx.compose.material3.ModalBottomSheet(
             onDismissRequest = { showExerciseFilterSheet = false },
             containerColor = c.card,
@@ -436,25 +448,31 @@ fun HistoryScreen(
             Column(
                 Modifier
                     .fillMaxWidth()
+                    .imePadding()
                     .appPadding(horizontal = 20.dp)
                     .appPadding(bottom = 32.dp),
                 verticalArrangement = appSpacedBy(4.dp),
             ) {
                 Text(
-                    "FILTER BY EXERCISE",
+                    "Filter by exercise",
                     color = c.muted,
                     fontSize = IronLogType.eyebrow.fontSize.sp,
                     fontWeight = FontWeight(IronLogType.eyebrow.fontWeight),
                     letterSpacing = IronLogType.eyebrow.letterSpacing.sp,
                 )
                 Spacer(Modifier.height(appGapDp(8.dp)))
+                OutlinedTextField(filterQuery, { filterQuery = it }, modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Search exercises") }, singleLine = true)
                 if (allExerciseNames.isEmpty()) {
                     Text("No exercises in history yet.", color = c.muted, fontSize = IronLogType.body.fontSize.sp)
                 } else {
-                    allExerciseNames.forEach { name ->
+                    if (visibleExerciseNames.isEmpty()) Text("No matching exercises.", color = c.muted)
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
+                    items(visibleExerciseNames, key = { it }) { name ->
                         Row(
                             Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clickable {
                                     activeExerciseFilter = name
                                     showExerciseFilterSheet = false
@@ -468,6 +486,7 @@ fun HistoryScreen(
                                 Icon(Icons.Outlined.Close, contentDescription = null, tint = c.accent, modifier = Modifier.size(16.dp))
                             }
                         }
+                    }
                     }
                 }
             }
@@ -487,9 +506,9 @@ private fun HistoryCard(
     onShare: ((String) -> Unit)? = null,
 ) {
     val c = useTheme()
-    val instant = runCatching { Instant.parse(h.date) }.getOrDefault(Instant.now())
-    val dateStr = DateTimeFormatter.ofPattern("dd MMM yy").withZone(ZoneId.systemDefault()).format(instant)
-    val timeStr = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(instant)
+    val instant = parseHistoryInstant(h.date)
+    val dateStr = instant?.let { DateTimeFormatter.ofPattern("dd MMM yy").withZone(ZoneId.systemDefault()).format(it) } ?: "Unknown date"
+    val timeStr = instant?.let { DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault()).format(it) } ?: "—"
     val volumeDelta = previousVolume?.let { h.volume - it }
 
     // FIXED: 16, 38 — Tonal background (no left bar per step 38 audit); IntrinsicSize.Min retained
@@ -524,7 +543,7 @@ private fun HistoryCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "${h.sets} sets · ${h.duration / 60}min",
+                        "${h.sets} ${if (h.sets == 1) "set" else "sets"} · ${h.duration / 60} min",
                         color = c.muted,
                         fontSize = IronLogType.meta.fontSize.sp,
                     )
@@ -536,10 +555,9 @@ private fun HistoryCard(
                             fontSize = IronLogType.meta.fontSize.sp,
                         )
                         if (volumeDelta != null) {
-                            val sign = if (volumeDelta >= 0) "+" else ""
                             // FIXED: 21 — use theme tokens instead of raw Color
                             Text(
-                                "$sign${formatVolumeFromKg(abs(volumeDelta), weightUnit)} vs prev",
+                                formatHistoryVolumeDelta(volumeDelta, weightUnit),
                                 color = if (volumeDelta >= 0) c.success else c.danger,
                                 fontSize = IronLogType.meta.fontSize.sp,
                             )
@@ -577,22 +595,19 @@ private fun HistoryCard(
                         IconButton(
                             onClick = {
                                 val exerciseLines = h.exercises.joinToString("\n") { ex ->
-                                    val setsSummary = ex.sets.joinToString(", ") { s ->
-                                        val w = if (s.weight > 0) formatWeightFromKg(s.weight, weightUnit) else "BW"
-                                        "${w}×${s.reps.roundToInt()}"
-                                    }
+                                    val setsSummary = historySetSummary(ex, weightUnit)
                                     "  ${ex.name}: $setsSummary"
                                 }
                                 val shareText = buildString {
                                     append("🏋️ ${h.name} — $dateStr $timeStr\n")
-                                    append("${h.sets} sets · ${h.duration / 60}min · ${formatVolumeFromKg(h.volume, weightUnit)}\n")
+                                    append("${h.sets} ${if (h.sets == 1) "set" else "sets"} · ${h.duration / 60} min · ${formatVolumeFromKg(h.volume, weightUnit)}\n")
                                     if (exerciseLines.isNotEmpty()) append("\n$exerciseLines\n")
                                     h.summaryText?.let { append("\n$it\n") }
                                     append("\nLogged with IronLog")
                                 }
                                 onShare(shareText)
                             },
-                            modifier = Modifier.size(32.dp),
+                            modifier = Modifier.size(48.dp),
                         ) {
                             Icon(Icons.Outlined.Share, contentDescription = "Share workout", tint = c.muted, modifier = Modifier.size(16.dp))
                         }
@@ -603,10 +618,7 @@ private fun HistoryCard(
             if (h.exercises.isNotEmpty()) {
                 Spacer(Modifier.height(appGapDp(4.dp)))
                 h.exercises.forEach { ex ->
-                    val setsSummary = ex.sets.joinToString(", ") { s ->
-                        val w = if (s.weight > 0) formatWeightFromKg(s.weight, weightUnit) else "BW"
-                        "${w}×${s.reps.roundToInt()}"
-                    }
+                    val setsSummary = historySetSummary(ex, weightUnit)
                     Text(
                         "${ex.name}: $setsSummary",
                         color = c.muted,
@@ -621,206 +633,6 @@ private fun HistoryCard(
             }
             // FIXED: 19 — removed "Tap to edit" hint; card is tappable by its visible treatment
         }
-    }
-}
-
-@Composable
-@OptIn(ExperimentalMaterial3Api::class)
-private fun EditHistoryPanel(
-    entry: HistoryEntry,
-    onClose: () -> Unit,
-    onSave: (HistoryEntry) -> Unit,
-    onDelete: () -> Unit = {},
-) {
-    val c = useTheme()
-    val initialLocalFields = remember(entry.id) { historyEditLocalFields(entry.date) }
-    var date by remember(entry.id) { mutableStateOf(initialLocalFields.date) }
-    var time by remember(entry.id) { mutableStateOf(initialLocalFields.time) }
-    var durationMinutes by remember(entry.id) { mutableStateOf(max(0, (entry.duration / 60.0).roundToInt()).toString()) }
-    var rating by remember(entry.id) { mutableStateOf(entry.rating?.toString().orEmpty()) }
-    var summaryText by remember(entry.id) { mutableStateOf(entry.summaryText.orEmpty()) }
-    var confirmDelete by remember { mutableStateOf(false) }
-    var dateTimeError by remember(entry.id) { mutableStateOf<String?>(null) }
-    var showDatePicker by remember { mutableStateOf(false) }
-    var showTimePicker by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onClose,
-        containerColor = c.card,
-        title = { Text("EDIT LOG", color = c.text, fontWeight = FontWeight.Bold, fontSize = IronLogType.section.fontSize.sp) },
-        text = {
-            Column(verticalArrangement = appSpacedBy(8.dp)) {
-                Row(horizontalArrangement = appSpacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = date,
-                        onValueChange = { date = it; dateTimeError = null },
-                        label = { Text("YYYY-MM-DD") },
-                        isError = dateTimeError != null,
-                        trailingIcon = {
-                            IconButton(onClick = { showDatePicker = true }) {
-                                Icon(Icons.Outlined.CalendarMonth, contentDescription = "Pick date")
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = time,
-                        onValueChange = { time = it; dateTimeError = null },
-                        label = { Text("HH:MM") },
-                        isError = dateTimeError != null,
-                        trailingIcon = {
-                            Text(
-                                "PICK",
-                                color = c.accent,
-                                fontSize = IronLogType.meta.fontSize.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.clickable { showTimePicker = true }.padding(end = 8.dp),
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                dateTimeError?.let {
-                    Text(it, color = c.danger, fontSize = IronLogType.meta.fontSize.sp)
-                }
-                Row(horizontalArrangement = appSpacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(durationMinutes, { durationMinutes = it }, label = { Text("MIN") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                    // Star rating selector
-                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Rating", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
-                        Row(horizontalArrangement = appSpacedBy(4.dp)) {
-                            val currentRating = rating.toIntOrNull() ?: 0
-                            (1..5).forEach { star ->
-                                Text(
-                                    text = if (star <= currentRating) "★" else "☆",
-                                    color = if (star <= currentRating) c.warning else c.muted,
-                                    fontSize = 22.sp,
-                                    modifier = Modifier.clickable { rating = star.toString() },
-                                )
-                            }
-                        }
-                    }
-                }
-                OutlinedTextField(summaryText, { summaryText = it }, label = { Text("Summary") }, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(appGapDp(4.dp)))
-                // DELETE LOG — destructive, prominent
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(IronLogRadius.md.dp))
-                        .background(c.danger.copy(alpha = 0.10f))
-                        .clickable { confirmDelete = true }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "DELETE LOG",
-                        color = c.danger,
-                        fontWeight = FontWeight(800),
-                        fontSize = IronLogType.body.fontSize.sp,
-                        letterSpacing = 1.sp,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    val mergedIso = parseHistoryEditTimestampOrNull(date.trim(), time.trim())
-                    if (mergedIso == null) {
-                        dateTimeError = "Pick or enter a valid date and 24-hour time."
-                        return@Button
-                    }
-                    onSave(
-                        entry.copy(
-                            date = mergedIso,
-                            duration = (durationMinutes.toDoubleOrNull() ?: 0.0).roundToInt() * 60,
-                            rating = rating.toDoubleOrNull()?.takeIf { it > 0 }?.let { min(5.0, max(1.0, it)) },
-                            summaryText = summaryText.trim().ifBlank { null },
-                        ),
-                    )
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = c.accent),
-            ) { Text("SAVE") }
-        },
-        dismissButton = {
-            TextButton(onClick = onClose) { Text("CANCEL", color = c.muted) }
-        },
-    )
-
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            containerColor = c.card,
-            title = { Text("Delete this workout?", color = c.text) },
-            text = { Text("This cannot be undone.", color = c.muted) },
-            confirmButton = {
-                TextButton(onClick = { confirmDelete = false; onDelete() }) {
-                    Text("DELETE", color = c.danger, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("CANCEL", color = c.muted) }
-            },
-        )
-    }
-
-    if (showDatePicker) {
-        val initialMillis = remember(date) {
-            runCatching {
-                LocalDate.parse(date)
-                    .atStartOfDay(ZoneOffset.UTC)
-                    .toInstant()
-                    .toEpochMilli()
-            }.getOrDefault(parseHistoryDateTimeMillis(entry.date))
-        }
-        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
-        DatePickerDialog(
-            onDismissRequest = { showDatePicker = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    datePickerState.selectedDateMillis?.let { millis ->
-                        date = Instant.ofEpochMilli(millis)
-                            .atZone(ZoneOffset.UTC)
-                            .toLocalDate()
-                            .toString()
-                        dateTimeError = null
-                    }
-                    showDatePicker = false
-                }) { Text("SET", color = c.accent) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text("CANCEL", color = c.muted) }
-            },
-        ) {
-            DatePicker(state = datePickerState)
-        }
-    }
-
-    if (showTimePicker) {
-        val currentTime = runCatching { LocalTime.parse(time) }.getOrDefault(LocalTime.MIDNIGHT)
-        val timePickerState = rememberTimePickerState(
-            initialHour = currentTime.hour,
-            initialMinute = currentTime.minute,
-            is24Hour = true,
-        )
-        AlertDialog(
-            onDismissRequest = { showTimePicker = false },
-            containerColor = c.card,
-            title = { Text("Pick time", color = c.text) },
-            text = { TimePicker(state = timePickerState) },
-            confirmButton = {
-                TextButton(onClick = {
-                    time = "%02d:%02d".format(timePickerState.hour, timePickerState.minute)
-                    dateTimeError = null
-                    showTimePicker = false
-                }) { Text("SET", color = c.accent) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTimePicker = false }) { Text("CANCEL", color = c.muted) }
-            },
-        )
     }
 }
 
@@ -864,3 +676,42 @@ private fun parseHistoryDateTimeMillis(iso: String): Long {
 }
 
 
+
+internal fun historyActivityFilterLabel(filter: com.ironlog.app.domain.cardio.TrainingActivityFilter): String = when (filter) {
+    com.ironlog.app.domain.cardio.TrainingActivityFilter.ALL -> "All"
+    com.ironlog.app.domain.cardio.TrainingActivityFilter.STRENGTH -> "Strength"
+    else -> com.ironlog.app.domain.cardio.CardioSport.valueOf(filter.name).displayName
+}
+
+internal data class HistoryEmptyCopy(val headline: String, val body: String, val ctaLabel: String, val resetsFilters: Boolean)
+
+/**
+ * Empty-history copy (CLAUDE-PHONE-003). Only an athlete with no activity at all sees the first-session prompt;
+ * any sport filter, exercise filter or search that hides existing entries offers a reset instead.
+ */
+internal fun historyEmptyStateCopy(
+    hasAnyActivity: Boolean,
+    searchQuery: String,
+    activityFilterLabel: String?,
+    exerciseFilter: String?,
+): HistoryEmptyCopy {
+    val query = searchQuery.trim()
+    val narrowed = query.isNotEmpty() || activityFilterLabel != null || exerciseFilter != null
+    if (!narrowed) {
+        return if (hasAnyActivity) HistoryEmptyCopy("Nothing to show", "Your activities could not be listed in this view.", "GO TO TODAY", false)
+        else HistoryEmptyCopy("No workouts yet", "Start your first session to see your history here.", "GO TO TODAY", false)
+    }
+    val parts = listOfNotNull(
+        activityFilterLabel?.let { "$it activities" },
+        exerciseFilter?.let { "with $it" },
+        query.takeIf { it.isNotEmpty() }?.let { "matching \"$it\"" },
+    )
+    val headline = when {
+        activityFilterLabel != null && exerciseFilter == null && query.isEmpty() -> "No $activityFilterLabel activities in this view"
+        query.isNotEmpty() && activityFilterLabel == null && exerciseFilter == null -> "No results for \"$query\""
+        else -> "No matching activities"
+    }
+    val body = if (hasAnyActivity) "No ${parts.joinToString(" ")} yet. Your other activities are still saved."
+        else "Nothing logged yet. Start your first session to see your history here."
+    return HistoryEmptyCopy(headline, body, if (query.isNotEmpty() && activityFilterLabel == null && exerciseFilter == null) "CLEAR SEARCH" else "SHOW ALL", true)
+}

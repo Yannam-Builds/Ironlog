@@ -34,11 +34,31 @@ class MainActivity : ComponentActivity() {
         }
         requestMaxRefreshRate()
         setContent { IronLogApp() }
+        handleCardioIntent(intent)
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleCardioIntent(intent)
+    }
+
+    private fun handleCardioIntent(incoming: android.content.Intent?) {
+        val uid = incoming?.getStringExtra(com.ironlog.app.services.location.CardioNotificationActions.SESSION_UID)
+            ?.takeIf { it.isNotBlank() && it.length <= 256 } ?: return
+        val discard = incoming.getBooleanExtra(com.ironlog.app.services.location.CardioNotificationActions.CONFIRM_DISCARD, false)
+        incoming.removeExtra(com.ironlog.app.services.location.CardioNotificationActions.SESSION_UID)
+        incoming.removeExtra(com.ironlog.app.services.location.CardioNotificationActions.CONFIRM_DISCARD)
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching {
+                val session = com.ironlog.app.data.repository.CardioRepository().getSession(uid) ?: return@runCatching
+                val encoded = android.net.Uri.encode(uid)
+                val route = if (session.status == com.ironlog.app.domain.cardio.CardioStatus.COMPLETED) "CardioDetail/$encoded"
+                    else if (session.status != com.ironlog.app.domain.cardio.CardioStatus.DISCARDED)
+                        "CardioRecording/${session.sport.name}/$encoded?discard=$discard" else return@runCatching
+                com.ironlog.app.data.repository.SettingsRepository().setString("pending_nav_route", route)
+            }.onFailure { Timber.w(it, "Could not reopen cardio activity") }
+        }
     }
 
     override fun onResume() {
@@ -72,17 +92,10 @@ class MainActivity : ComponentActivity() {
         val maxMode = display.supportedModes.maxByOrNull { it.refreshRate } ?: return
 
         // Prefer the physical display mode with highest refresh rate (API 23+).
-        if (SDK_INT >= Build.VERSION_CODES.M) {
-            val attrs = window.attributes
-            attrs.preferredDisplayModeId = maxMode.modeId
-            attrs.preferredRefreshRate = maxMode.refreshRate
-            window.attributes = attrs
-        } else {
-            @Suppress("DEPRECATION")
-            window.attributes = window.attributes.apply {
-                preferredRefreshRate = maxMode.refreshRate
-            }
-        }
+        val attrs = window.attributes
+        attrs.preferredDisplayModeId = maxMode.modeId
+        attrs.preferredRefreshRate = maxMode.refreshRate
+        window.attributes = attrs
 
     }
 }

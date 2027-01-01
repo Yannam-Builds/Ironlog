@@ -25,28 +25,18 @@ class OnboardingUiSourceContractTest {
     }
 
     @Test
-    fun `welcome keeps mascot and evidence banner in separate responsive slots`() {
+    fun `welcome and completion use shared page and typography components`() {
         val welcome = source("onboarding/steps/Step1Awakening.kt")
-
-        assertTrue(welcome.contains("welcomeHeroLayoutSpec("))
-        assertTrue(welcome.contains("WelcomeMascotViewport("))
-        assertFalse(welcome.contains("Modifier.align(Alignment.BottomCenter)"))
-    }
-
-    @Test
-    fun `onboarding background is gradient only without decorative circular blobs`() {
-        val components = source("onboarding/OnboardingComponents.kt")
-
-        assertTrue(components.contains("Brush.verticalGradient"))
-        assertFalse(components.contains("drawCircle("))
-    }
-
-    @Test
-    fun `completion mascot uses the shared responsive supporting size`() {
         val completion = source("onboarding/steps/Step8Complete.kt")
-
-        assertTrue(completion.contains("supportingMascotSizeDp("))
-        assertFalse(completion.contains("modifier = Modifier.size(104.dp)"))
+        val components = source("onboarding/OnboardingComponents.kt")
+        for (page in listOf(welcome, completion)) {
+            assertTrue(page.contains("OnboardingScrollablePage("))
+            assertTrue(page.contains("OnboardingPageHeader("))
+            assertFalse(page.contains("ParticleField"))
+        }
+        assertTrue(components.contains("MaterialTheme.typography.headlineSmall"))
+        assertTrue(components.contains("contentColor = c.textOnAccent"))
+        assertFalse(components.contains("Gradient"))
     }
 
     @Test
@@ -81,7 +71,7 @@ class OnboardingUiSourceContractTest {
         assertTrue(flow.contains("BaselineCalibrationEngine"))
         assertTrue(baseline.contains("Training profile preview"))
         assertTrue(baseline.contains("Provisional profile rank"))
-        assertTrue(baseline.contains("SELF-REPORTED ESTIMATE"))
+        assertTrue(baseline.contains("Self-reported estimate"))
         assertTrue(baseline.contains("Verified workouts refine and build on"))
         assertTrue(baseline.contains("estimatedStats.entries"))
         assertTrue(baseline.contains("Supported starting badges"))

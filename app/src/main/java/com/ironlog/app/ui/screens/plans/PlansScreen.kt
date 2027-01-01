@@ -1,5 +1,6 @@
 ﻿package com.ironlog.app.ui.screens.plans
 
+import androidx.core.graphics.toColorInt
 import com.ironlog.app.ui.theme.appGapDp
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
@@ -17,33 +18,34 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
+import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import com.ironlog.app.ui.theme.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.ironlog.app.data.model.FullPlanDay
-import com.ironlog.app.data.model.FullPlanObject
-import com.ironlog.app.data.model.LegacyExerciseShape
-import com.ironlog.app.data.model.PlanExerciseInput
+import com.ironlog.app.data.export.readUtf8Document
+import com.ironlog.app.data.export.MAX_JSON_BACKUP_DOCUMENT_BYTES
 import com.ironlog.app.data.plan.PlanJsonCodec
-import com.ironlog.app.services.ShareService
 import com.ironlog.app.ui.components.PageHeader
+import com.ironlog.app.ui.components.InlineDisclosure
 import com.ironlog.app.ui.components.IronLogDropdownMenu
 import com.ironlog.app.ui.context.useTheme
 import com.ironlog.app.ui.model.HistoryEntry
@@ -53,16 +55,16 @@ import com.ironlog.app.ui.theme.IronLogThemeTokens
 import com.ironlog.app.ui.theme.IronLogType
 import com.ironlog.app.ui.viewmodel.PlansViewModel
 import com.ironlog.app.ui.viewmodel.StatsViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlansScreen(
     vm: PlansViewModel = viewModel(),
@@ -99,17 +101,25 @@ fun PlansScreen(
     }
 
     var showImport by remember { mutableStateOf(false) }
+    // CLAUDE-PHONE-002: Back first collapses the import panel, only while Plans is the visible tab page.
+    androidx.activity.compose.BackHandler(
+        enabled = showImport && com.ironlog.app.navigation.LocalTabPageIsCurrent.current,
+    ) { showImport = false }
+    var showQrScan by rememberSaveable { mutableStateOf(false) }
+    var qrSharePlan by remember { mutableStateOf<UiPlan?>(null) }
+    var importing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var planToDelete by remember { mutableStateOf<UiPlan?>(null) }
 
     // File picker for plan import
     val planImportPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null) { importing = false; return@rememberLauncherForActivityResult }
         scope.launch(Dispatchers.IO) {
             val text = runCatching {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.readText().orEmpty()
+                context.contentResolver.openInputStream(uri)?.use { readUtf8Document(it, MAX_JSON_BACKUP_DOCUMENT_BYTES, "Plan file") }
+                    ?: error("Could not open plan file")
             }.getOrElse { e ->
-                withContext(Dispatchers.Main) { status = "Could not read file: ${e.message}" }
+                withContext(Dispatchers.Main) { status = "Could not read file: ${e.message}"; importing = false }
                 return@launch
             }
             val result = runCatching {
@@ -117,6 +127,7 @@ fun PlansScreen(
                 vm.importPlansNow(decoded.plans, decoded.skipped)
             }
             withContext(Dispatchers.Main) {
+                importing = false
                 result
                     .onFailure { status = "Import failed: ${it.message}" }
                     .onSuccess { imported ->
@@ -172,7 +183,7 @@ fun PlansScreen(
             // FIXED: 6 — PageHeader for tab screen
             item {
                 PageHeader(
-                    eyebrow = "TRAINING",
+                    eyebrow = "Training",
                     title = "Plans",
                     subtitle = "${plans.size} program${if (plans.size == 1) "" else "s"}",
                 )
@@ -180,17 +191,46 @@ fun PlansScreen(
             // Header actions
             item {
                 Column(verticalArrangement = appSpacedBy(10.dp), modifier = Modifier.appPadding(bottom = 4.dp)) {
-                    ActionTile("BROWSE PROGRAMS", Icons.Outlined.LibraryBooks, c, onOpenProgramPicker)
-                    ActionTile("IMPORT PLAN", Icons.Outlined.Download, c) { showImport = !showImport }
-                    ActionTile("CREATE WITH AI", Icons.Outlined.AutoAwesome, c, onOpenAIPlan)
+                    OutlinedButton(onClick = onOpenProgramPicker, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Icon(Icons.AutoMirrored.Outlined.LibraryBooks, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Browse programs")
+                    }
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val stackActions = maxWidth < 340.dp || LocalDensity.current.fontScale >= 1.3f
+                    FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = if (stackActions) 1 else 2,
+                        horizontalArrangement = appSpacedBy(8.dp)) {
+                        TextButton(onClick = { showImport = !showImport }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            .semantics { stateDescription = if (showImport) "Expanded" else "Collapsed" }) {
+                            Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (showImport) "Hide import options" else "Import plan")
+                        }
+                        TextButton(onClick = onOpenAIPlan, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Create with AI")
+                        }
+                    }
+                    }
                 }
 
                 if (showImport) {
                     Spacer(Modifier.height(appGapDp(10.dp)))
                     Button(
                         modifier = Modifier.fillMaxWidth(),
-                        onClick = { planImportPicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                    ) { Text("PICK JSON FILE") }
+                        enabled = !importing,
+                        onClick = {
+                            importing = true
+                            try { planImportPicker.launch(arrayOf("application/json", "text/plain", "*/*")) }
+                            catch (failure: Exception) { importing = false; status = failure.message ?: "Could not open file picker." }
+                        },
+                    ) { Text(if (importing) "IMPORTING…" else "PICK JSON FILE") }
+                    TextButton(enabled = !importing, onClick = { showQrScan = true }, modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Outlined.QrCodeScanner, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Scan plan QR")
+                    }
                 }
 
                 if (status.isNotBlank()) {
@@ -205,7 +245,7 @@ fun PlansScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = appSpacedBy(8.dp)
                     ) {
-                        Icon(Icons.Outlined.List, null, tint = c.muted, modifier = Modifier.size(24.dp))
+                          Icon(Icons.AutoMirrored.Outlined.List, null, tint = c.muted, modifier = Modifier.size(24.dp))
                         Text("No plans yet", color = c.text, fontWeight = FontWeight.Bold, fontSize = IronLogType.section.fontSize.sp)
                         Text(
                             "Browse a program above, import one, or create a routine with AI.",
@@ -228,25 +268,29 @@ fun PlansScreen(
                         onDelete = { planToDelete = plan },
                         onDuplicate = { vm.duplicatePlan(plan) },
                         onSetActive = { vm.setActivePlan(plan.id) },
+                        onShareQr = { qrSharePlan = plan },
                         onShare = {
-                            scope.launch(Dispatchers.IO) {
-                                val json = PlanJsonCodec.encode(plan).toString(2)
-                                val safeName = plan.name.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-                                val dir = java.io.File(context.filesDir, "plan_exports").also { it.mkdirs() }
-                                val file = java.io.File(dir, "$safeName.json").also { it.writeText(json) }
-                                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                                withContext(Dispatchers.Main) {
+                            scope.launch {
+                                try {
+                                    val uri = withContext(Dispatchers.IO) {
+                                        val json = PlanJsonCodec.encode(plan).toString(2)
+                                        val directory = java.io.File(context.filesDir, "plan_exports").apply { mkdirs() }
+                                        val file = java.io.File(directory, "ironlog-plan-${java.util.UUID.randomUUID()}.json").apply { writeText(json) }
+                                        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                                    }
                                     val intent = Intent(Intent.ACTION_SEND).apply {
                                         type = "application/json"
                                         putExtra(Intent.EXTRA_STREAM, uri)
+                                        clipData = android.content.ClipData.newUri(context.contentResolver, "Plan JSON", uri)
                                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                     }
-                                    context.startActivity(Intent.createChooser(intent, "${plan.name}.json"))
-                                }
+                                    context.startActivity(Intent.createChooser(intent, "Share ${plan.name}"))
+                                } catch (cancelled: CancellationException) { throw cancelled }
+                                catch (failure: Exception) { status = failure.message ?: "Could not share the plan file." }
                             }
                         },
                         onStart = { dayId -> onStartWorkout(plan.id, dayId) },
-                        dragModifier = Modifier.draggableHandle(),
+                        modifier = Modifier.draggableHandle(),
                     )
                 }
             }
@@ -269,97 +313,87 @@ fun PlansScreen(
                     vm.removePlan(plan.id)
                     planToDelete = null
                 }) {
-                    Text("DELETE", color = c.danger, fontWeight = FontWeight.Bold)
+                    Text("Delete", color = c.danger, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { planToDelete = null }) {
-                    Text("CANCEL", color = c.muted)
+                    Text("Cancel", color = c.muted)
                 }
             },
             containerColor = c.card,
         )
     }
 
-    // New Plan Modal
     if (showNew) {
-        Dialog(onDismissRequest = { showNew = false }) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.8f)).padding(24.dp), contentAlignment = Alignment.Center) {
-                Card(colors = CardDefaults.cardColors(containerColor = c.surface), shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, c.cardBorder)) {
-                    Column(Modifier.padding(24.dp)) {
-                        Text("NEW PLAN", color = c.text, fontWeight = FontWeight.Black, fontSize = IronLogType.body.fontSize.sp, letterSpacing = 3.sp, modifier = Modifier.padding(bottom = 16.dp))
-                        OutlinedTextField(
-                            value = newName,
-                            onValueChange = { newName = it },
-                            placeholder = { Text("Plan name", color = c.muted) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                        )
-                        Row(horizontalArrangement = appSpacedBy(10.dp), modifier = Modifier.padding(top = 20.dp)) {
-                            Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).border(1.dp, c.faint, RoundedCornerShape(14.dp)).clickable { showNew = false }.padding(14.dp), contentAlignment = Alignment.Center) {
-                                Text("Cancel", color = c.muted)
-                            }
-                            Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(c.accent).clickable {
-                                if (newName.isNotBlank()) { vm.addPlan(newName.trim()); newName = ""; showNew = false }
-                            }.padding(14.dp), contentAlignment = Alignment.Center) {
-                                Text("CREATE", color = c.textOnAccent, fontWeight = FontWeight.Black)
-                            }
-                        }
-                    }
+        AlertDialog(
+            onDismissRequest = { showNew = false },
+            title = { Text("New plan", color = c.text) },
+            text = { OutlinedTextField(newName, { newName = it }, label = { Text("Plan name") }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+            confirmButton = { TextButton(enabled = newName.isNotBlank(), onClick = {
+                vm.addPlan(newName.trim()); newName = ""; showNew = false
+            }) { Text("Create") } },
+            dismissButton = { TextButton(onClick = { showNew = false }) { Text("Cancel") } },
+            containerColor = c.card,
+        )
+    }
+    showRenamePlan?.let { plan ->
+        AlertDialog(
+            onDismissRequest = { showRenamePlan = null },
+            title = { Text("Rename plan", color = c.text) },
+            text = { OutlinedTextField(renameVal, { renameVal = it }, label = { Text("Plan name") }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+            confirmButton = { TextButton(enabled = renameVal.isNotBlank(), onClick = {
+                vm.renamePlan(plan.id, renameVal.trim()); showRenamePlan = null
+            }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { showRenamePlan = null }) { Text("Cancel") } },
+            containerColor = c.card,
+        )
+    }
+    qrSharePlan?.let { plan -> PlanQrShareSheet(plan, onDismiss = { qrSharePlan = null }) }
+    if (showQrScan) {
+        PlanQrScanScreen(onDismiss = { showQrScan = false }, onImport = { plan ->
+            check(!importing) { "Another plan import is still running." }
+            importing = true
+            try {
+                val result = vm.importPlansNow(listOf(plan))
+                check(result.imported == 1) { "Plan could not be imported. Review the QR code and try again." }
+                status = buildString {
+                    append("Imported ${result.imported} plan and ${result.importedExercises} exercises")
+                    if (result.createdCustomExercises > 0) append("; added ${result.createdCustomExercises} custom")
+                    if (result.unresolved > 0) append("; ${result.unresolved} unresolved")
+                    if (result.skipped > 0) append("; ${result.skipped} skipped")
+                    append('.')
                 }
-            }
-        }
+                showQrScan = false
+                showImport = false
+            } finally { importing = false }
+        })
     }
 
-    // Rename Modal
-    val planToRename = showRenamePlan
-    if (planToRename != null) {
-        Dialog(onDismissRequest = { showRenamePlan = null }) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.8f)).padding(24.dp), contentAlignment = Alignment.Center) {
-                Card(colors = CardDefaults.cardColors(containerColor = c.surface), shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, c.cardBorder)) {
-                    Column(Modifier.padding(24.dp)) {
-                        Text("RENAME PLAN", color = c.text, fontWeight = FontWeight.Black, fontSize = IronLogType.body.fontSize.sp, letterSpacing = 3.sp, modifier = Modifier.padding(bottom = 16.dp))
-                        OutlinedTextField(
-                            value = renameVal,
-                            onValueChange = { renameVal = it },
-                            placeholder = { Text("Plan name", color = c.muted) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                        )
-                        Row(horizontalArrangement = appSpacedBy(10.dp), modifier = Modifier.padding(top = 20.dp)) {
-                            Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).border(1.dp, c.faint, RoundedCornerShape(14.dp)).clickable { showRenamePlan = null }.padding(14.dp), contentAlignment = Alignment.Center) {
-                                Text("Cancel", color = c.muted)
-                            }
-                            Box(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(c.accent).clickable {
-                                if (renameVal.isNotBlank()) { vm.renamePlan(planToRename.id, renameVal.trim()); showRenamePlan = null }
-                            }.padding(14.dp), contentAlignment = Alignment.Center) {
-                                Text("SAVE", color = c.textOnAccent, fontWeight = FontWeight.Black)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable
 private fun PlanCard(
     plan: UiPlan,
+    modifier: Modifier = Modifier,
     history: List<HistoryEntry> = emptyList(),
     isDragging: Boolean,
     onOpen: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onShare: () -> Unit,
+    onShareQr: () -> Unit,
     onDuplicate: () -> Unit = {},
     onSetActive: () -> Unit = {},
     onStart: (dayId: String) -> Unit = {},
-    dragModifier: Modifier = Modifier,
 ) {
     val c = useTheme()
     var expandedMenu by remember { mutableStateOf(false) }
     var showDayPicker by remember { mutableStateOf(false) }
+    // CLAUDE-PHONE-002: an open session picker is dismissed by Back before the tab-root policy applies.
+    androidx.activity.compose.BackHandler(
+        enabled = showDayPicker && com.ironlog.app.navigation.LocalTabPageIsCurrent.current,
+    ) { showDayPicker = false }
     val exCount = plan.days.sumOf { it.exercises.count { !it.isWarmup } }
     // GAP-19: plan session stats — count sessions matching any day in this plan
     val planDayIds = remember(plan.days) { plan.days.map { it.id }.toSet() }
@@ -378,61 +412,41 @@ private fun PlanCard(
         }
     }
 
-    // Static diagonal gradient — no animation on Plans to keep the list smooth
-    val cardGradient = Brush.linearGradient(
-        colors = if (isDragging)
-            listOf(c.accent.copy(alpha = 0.36f), c.accent.copy(alpha = 0.10f))
-        else
-            listOf(c.accent.copy(alpha = 0.22f), c.accent.copy(alpha = 0.03f)),
-        start = Offset(0f, 0f),
-        end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
-    )
-
-    // FIXED: 35 — Active plan gets accent border + ACTIVE badge
     Box(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
-            .background(c.card)
-            .background(cardGradient)
+            .background(if (isDragging) c.surface else c.card)
             .border(
-                width = if (plan.isActive) 2.dp else 1.dp,
-                color = if (isDragging) c.accent.copy(alpha = 0.55f) else if (plan.isActive) c.accent.copy(alpha = 0.50f) else c.accent.copy(alpha = 0.20f),
+                width = 1.dp,
+                color = when {
+                    isDragging -> c.accent
+                    plan.isActive -> c.accentBorder
+                    else -> c.cardBorder
+                },
                 shape = RoundedCornerShape(20.dp),
             ),
     ) {
-        Column(Modifier.appPadding(18.dp), verticalArrangement = appSpacedBy(14.dp)) {
-            // Header: play icon + plan name + menu/drag
+        Column(Modifier.appPadding(16.dp), verticalArrangement = appSpacedBy(12.dp)) {
+            // The title opens editing; the separate Start action starts a session.
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = appSpacedBy(12.dp)) {
-                // Play icon button
-                Box(
-                    Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(c.accent.copy(alpha = 0.16f))
-                        .border(1.dp, c.accent.copy(alpha = 0.24f), RoundedCornerShape(12.dp))
-                        .clickable(onClick = onOpen),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(Icons.Outlined.PlayArrow, null, tint = c.accent, modifier = Modifier.size(22.dp))
-                }
                 // Plan info — fills remaining space
-                Column(Modifier.weight(1f).clickable(onClick = onOpen)) {
+                Column(Modifier.weight(1f).clickable(onClickLabel = "Edit plan", onClick = onOpen)) {
                     Text(
                         plan.name,
                         color = c.text,
-                        fontWeight = FontWeight.Black,
+                        fontWeight = FontWeight.SemiBold,
                         fontSize = IronLogType.section.fontSize.sp,
                         maxLines = 2,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                     if (plan.isActive) {
                         Text(
-                            "ACTIVE PROGRAM",
+                            "Active program",
                             color = c.accent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.sp,
+                            letterSpacing = 0.sp,
                             modifier = Modifier.appPadding(top = 2.dp),
                         )
                     }
@@ -463,15 +477,8 @@ private fun PlanCard(
                 }
                 // 3-dot menu
                 Box {
-                    Box(
-                        Modifier
-                            .size(44.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(c.accent.copy(alpha = 0.10f))
-                            .clickable { expandedMenu = true },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Menu", tint = c.accent.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+                    IconButton(onClick = { expandedMenu = true }, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Filled.MoreVert, contentDescription = "Actions for ${plan.name}", tint = c.muted, modifier = Modifier.size(22.dp))
                     }
                 IronLogDropdownMenu(expandedMenu, { expandedMenu = false }) {
                         DropdownMenuItem(text = { Text("Edit Plan", color = c.text) }, onClick = { expandedMenu = false; onOpen() })
@@ -480,13 +487,14 @@ private fun PlanCard(
                             DropdownMenuItem(text = { Text("Set as Active", color = c.text) }, onClick = { expandedMenu = false; onSetActive() })
                         }
                         DropdownMenuItem(text = { Text("Duplicate", color = c.text) }, onClick = { expandedMenu = false; onDuplicate() })
-                        DropdownMenuItem(text = { Text("Share Plan", color = c.text) }, onClick = { expandedMenu = false; onShare() })
+                        DropdownMenuItem(text = { Text("Share JSON", color = c.text) }, onClick = { expandedMenu = false; onShare() })
+                        DropdownMenuItem(text = { Text("Share QR", color = c.text) }, onClick = { expandedMenu = false; onShareQr() })
                         DropdownMenuItem(text = { Text("Delete", color = c.danger) }, onClick = { expandedMenu = false; onDelete() })
                     }
                 }
                 // Drag handle
-                Box(dragModifier.size(44.dp), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Menu, contentDescription = "Reorder", tint = c.accent.copy(alpha = 0.35f), modifier = Modifier.size(18.dp))
+                Box(modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Menu, contentDescription = "Drag to reorder ${plan.name}", tint = c.muted, modifier = Modifier.size(22.dp))
                 }
             }
 
@@ -495,7 +503,7 @@ private fun PlanCard(
             FlowRow(horizontalArrangement = appSpacedBy(6.dp), verticalArrangement = appSpacedBy(6.dp)) {
                 plan.days.forEach { d ->
                     val safeColorStr = if (d.color.startsWith("#") && d.color.length == 7) d.color else "#E53935"
-                    val parsedColor = Color(android.graphics.Color.parseColor(safeColorStr))
+                    val parsedColor = Color(safeColorStr.toColorInt())
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(999.dp))
@@ -503,7 +511,7 @@ private fun PlanCard(
                             .border(1.dp, parsedColor.copy(alpha = 0.30f), RoundedCornerShape(999.dp))
                             .appPadding(horizontal = 10.dp, vertical = 8.dp),
                     ) {
-                        Text(d.name, color = parsedColor, fontWeight = FontWeight.Bold, fontSize = IronLogType.eyebrow.fontSize.sp, letterSpacing = 1.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(d.name, color = c.text, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.eyebrow.fontSize.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -513,6 +521,7 @@ private fun PlanCard(
                 Box(
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 52.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(c.accent)
                         .clickable { onStart(plan.days.first().id) }
@@ -521,15 +530,17 @@ private fun PlanCard(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = appSpacedBy(6.dp)) {
                         Icon(Icons.Outlined.PlayArrow, null, tint = c.textOnAccent, modifier = Modifier.size(14.dp))
-                        Text("START WORKOUT", color = c.textOnAccent, fontWeight = FontWeight.ExtraBold, fontSize = IronLogType.meta.fontSize.sp, letterSpacing = 1.sp)
+                        Text("Start workout", color = c.textOnAccent, fontWeight = FontWeight.SemiBold, fontSize = IronLogType.meta.fontSize.sp, letterSpacing = 0.sp)
                     }
                 }
             } else if (plan.days.isNotEmpty()) {
                 Box(
                     Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 52.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (showDayPicker) c.accent.copy(alpha = 0.85f) else c.accent)
+                        .semantics { stateDescription = if (showDayPicker) "Expanded" else "Collapsed" }
                         .clickable { showDayPicker = !showDayPicker }
                         .padding(vertical = 11.dp),
                     contentAlignment = Alignment.Center,
@@ -539,13 +550,13 @@ private fun PlanCard(
                         Text(
                             if (showDayPicker) "CHOOSE SESSION ▲" else "START WORKOUT ▼",
                             color = c.textOnAccent,
-                            fontWeight = FontWeight.ExtraBold,
+                            fontWeight = FontWeight.SemiBold,
                             fontSize = IronLogType.meta.fontSize.sp,
-                            letterSpacing = 1.sp,
+                            letterSpacing = 0.sp,
                         )
                     }
                 }
-                if (showDayPicker) {
+                InlineDisclosure(expanded = showDayPicker) {
                     Column(verticalArrangement = appSpacedBy(6.dp)) {
                         plan.days.forEach { day ->
                             Row(
@@ -559,9 +570,10 @@ private fun PlanCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = appSpacedBy(8.dp)) {
+                                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = appSpacedBy(8.dp)) {
                                     Icon(Icons.Outlined.PlayArrow, null, tint = c.accent, modifier = Modifier.size(13.dp))
-                                    Text(day.name, color = c.text, fontWeight = FontWeight.Bold, fontSize = IronLogType.body.fontSize.sp)
+                                    Text(day.name, color = c.text, fontWeight = FontWeight.Bold, fontSize = IronLogType.body.fontSize.sp,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                 }
                                 Text("${day.exercises.count { !it.isWarmup }} exercises", color = c.subtext, fontSize = IronLogType.meta.fontSize.sp)
                             }
@@ -569,30 +581,6 @@ private fun PlanCard(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ActionTile(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    c: IronLogThemeTokens,
-    onClick: () -> Unit,
-) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(c.card)
-            .border(1.dp, c.cardBorder, RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
-            .padding(14.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = appSpacedBy(8.dp)) {
-            Icon(icon, contentDescription = null, tint = if (label == "CREATE WITH AI") c.text else c.accent, modifier = Modifier.size(18.dp))
-            Text(label, color = if (label == "CREATE WITH AI") c.text else c.accent, fontWeight = FontWeight.Black, fontSize = IronLogType.meta.fontSize.sp, letterSpacing = 2.sp)
         }
     }
 }
@@ -611,76 +599,8 @@ private fun DashedNewPlanButton(c: IronLogThemeTokens, onClick: () -> Unit) {
         // Draw dashed border natively using Modifier.drawBehind if wanted, or just standard border
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = appSpacedBy(8.dp)) {
             Icon(Icons.Outlined.Add, contentDescription = null, tint = c.accent, modifier = Modifier.size(20.dp))
-            Text("NEW PLAN", color = c.accent, fontWeight = FontWeight.Bold, fontSize = IronLogType.meta.fontSize.sp, letterSpacing = 2.sp)
+            Text("New plan", color = c.accent, fontWeight = FontWeight.Bold, fontSize = IronLogType.meta.fontSize.sp, letterSpacing = 0.sp)
         }
     }
 }
-
-private fun uiPlanToJson(plan: UiPlan): JSONObject {
-    val days = JSONArray()
-    plan.days.forEach { d ->
-        val exercises = JSONArray()
-        d.exercises.forEach { ex ->
-            exercises.put(
-                JSONObject()
-                    .put("exerciseId", ex.exerciseId)
-                    .put("name", ex.name)
-                    .put("sets", ex.sets)
-                    .put("reps", ex.reps)
-                    .put("restSeconds", ex.restSeconds)
-                    .put("supersetGroup", ex.supersetGroup)
-                    .put("isWarmup", ex.isWarmup)
-                    .put("notes", ex.notes),
-            )
-        }
-        days.put(JSONObject().put("name", d.name).put("color", d.color).put("exercises", exercises))
-    }
-    return JSONObject().put("name", plan.name).put("goal", plan.goal).put("description", plan.description).put("days", days)
-}
-
-private fun parsePlansJson(raw: String): List<FullPlanObject> {
-    val text = raw.trim()
-    if (text.isBlank()) return emptyList()
-    val arr = if (text.startsWith("[")) JSONArray(text) else JSONArray().put(JSONObject(text))
-    val out = mutableListOf<FullPlanObject>()
-    for (i in 0 until arr.length()) {
-        val p = arr.optJSONObject(i) ?: continue
-        val name = p.optString("name").takeIf { it.isNotBlank() } ?: continue
-        val goal = p.optString("goal").ifBlank { "General Fitness" }
-        val description = p.optString("description")
-        val daysJson = p.optJSONArray("days") ?: JSONArray()
-        val days = mutableListOf<FullPlanDay>()
-        for (di in 0 until daysJson.length()) {
-            val d = daysJson.optJSONObject(di) ?: continue
-            val exJson = d.optJSONArray("exercises") ?: JSONArray()
-            val exercises = mutableListOf<PlanExerciseInput>()
-            for (ei in 0 until exJson.length()) {
-                val e = exJson.optJSONObject(ei) ?: continue
-                exercises += PlanExerciseInput(
-                    exerciseId = e.optString("exerciseId").takeIf { it.isNotBlank() },
-                    name = e.optString("name").takeIf { it.isNotBlank() },
-                    sets = e.optInt("sets", 3),
-                    reps = e.optString("reps").ifBlank { "8-12" },
-                    restSeconds = e.optInt("restSeconds", 90),
-                    supersetGroup = e.optString("supersetGroup"),
-                    isWarmup = false,
-                    notes = e.optString("notes"),
-                )
-            }
-            days += FullPlanDay(name = d.optString("name").ifBlank { "Day ${di + 1}" }, color = d.optString("color").ifBlank { "#FF4500" }, exercises = exercises)
-        }
-        out += FullPlanObject(name = name, goal = goal, description = description, days = days)
-    }
-    return out
-}
-
-fun matchExercise(name: String?, exerciseIndex: List<LegacyExerciseShape>): String? {
-    if (name.isNullOrBlank()) return null
-    val lower = name.lowercase()
-    val exact = exerciseIndex.firstOrNull { it.name.lowercase() == lower }
-    if (exact != null) return exact.id
-    val partial = exerciseIndex.firstOrNull { it.name.lowercase().contains(lower) || lower.contains(it.name.lowercase()) }
-    return partial?.id
-}
-
 

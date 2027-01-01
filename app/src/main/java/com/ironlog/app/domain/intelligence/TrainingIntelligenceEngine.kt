@@ -13,7 +13,7 @@ import java.time.temporal.WeekFields
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-data class VolumeLandmark(val sets: Int, val status: String, val min: Int, val max: Int, val optimal: Int)
+data class VolumeLandmark(val sets: Int, val status: String, val min: Int, val max: Int, val optimal: Int, val referenceSets: Double = sets.toDouble())
 
 data class TrainingIntelligenceProfile(
     val goalMode: String = "hypertrophy",
@@ -35,12 +35,14 @@ data class TrainingIntelligenceSnapshot(
     val prLast30: Int,
     val prPrev30: Int,
     val prTrend: String,        // "accelerating" | "steady" | "slowing"
-    val prVelocity30d: Float,   // prLast30 / session count (0-1)
+    val prVelocity30d: Float,   // exercise PRs per session; may exceed 1
     val bestWindow: String,
     val trainingAgeYears: Double,
     val trainingAgeLabel: String,
     val trainingAgeTip: String,
     val neuralFatigue: NeuralFatigueResult,
+    /** Normalized exposure equivalents, retained separately from reference-set credits. */
+    val fractionalExposureByMuscle: Map<String, Double> = emptyMap(),
 )
 
 object TrainingIntelligenceEngine {
@@ -79,6 +81,20 @@ object TrainingIntelligenceEngine {
             .distinctBy { it.first }
     }
 
+    private fun validSessions(history: List<HistoryEntry>, clock: Clock) =
+        history.filter { entry ->
+            val at = parseHistoryInstant(entry.date, clock.zone)
+            at != null && !at.isAfter(clock.instant()) && entry.exercises.any { ex ->
+                ex.sets.any { !it.type.equals("warmup", true) && it.weight.isFinite() && it.weight >= 0 && it.reps.isFinite() && it.reps > 0 }
+            }
+        }
+
+    /** The Home coaching cards only need the record trend, not the full analytics dashboard. */
+    internal fun prTrend(history: List<HistoryEntry>, clock: Clock, prResetAt: Instant?): String {
+        val at = Clock.fixed(clock.instant(), clock.zone)
+        return computePrVelocity(validSessions(history, at), at, prResetAt).third
+    }
+
     fun build(
         history: List<HistoryEntry>,
         @Suppress("UNUSED_PARAMETER") prCount: Int = 0,
@@ -89,22 +105,19 @@ object TrainingIntelligenceEngine {
     ): TrainingIntelligenceSnapshot {
         // One time/zone snapshot for the entire evaluation, including local date-only imports.
         val evaluationClock = Clock.fixed(clock.instant(), clock.zone)
-        val validHistory = history.filter { entry ->
-            val at = parseHistoryInstant(entry.date, evaluationClock.zone)
-            at != null && !at.isAfter(evaluationClock.instant()) && entry.exercises.any { ex ->
-                ex.sets.any { !it.type.equals("warmup", true) && it.weight.isFinite() && it.weight >= 0 && it.reps.isFinite() && it.reps > 0 }
-            }
-        }
-        val last30 = validHistory.filter { ageDays(it.date, evaluationClock) in 0..30 }
-        val byGroup = setsByGroup(validHistory, activeDraftContribution, evaluationClock)
+        val validHistory = validSessions(history, evaluationClock)
+        val last30 = validHistory.filter { ageDays(it.date, evaluationClock) in 0..29 }
+        val exposure = setsByGroup(validHistory, activeDraftContribution, evaluationClock, referenceSets = false)
+        val referenceSets = setsByGroup(validHistory, activeDraftContribution, evaluationClock, referenceSets = true)
+        val byGroup = referenceSets.mapValues { it.value.roundToInt() }
         val (prLast30, prPrev30, prTrend) = computePrVelocity(validHistory, evaluationClock, prResetAt)
         val velocity = if (last30.isEmpty()) 0f
-            else (prLast30.toFloat() / last30.size.toFloat()).coerceIn(0f, 1f)
+            else prLast30.toFloat() / last30.size.toFloat()
         val (years, label, tip) = computeTrainingAge(validHistory, evaluationClock)
         return TrainingIntelligenceSnapshot(
             setsByMuscle    = byGroup,
-            volumeLandmarks = computeVolumeLandmarks(byGroup, profile),
-            movementBalance = movementBalance(byGroup),
+            volumeLandmarks = computeVolumeLandmarks(byGroup, profile, referenceSets),
+            movementBalance = movementBalance(exposure.mapValues { it.value.roundToInt() }),
             prLast30        = prLast30,
             prPrev30        = prPrev30,
             prTrend         = prTrend,
@@ -114,6 +127,7 @@ object TrainingIntelligenceEngine {
             trainingAgeLabel = label,
             trainingAgeTip   = tip,
             neuralFatigue    = computeNeuralFatigue(validHistory, evaluationClock),
+            fractionalExposureByMuscle = exposure,
         )
     }
 
@@ -126,6 +140,7 @@ object TrainingIntelligenceEngine {
     private fun computeVolumeLandmarks(
         byGroup: Map<String, Int>,
         profile: TrainingIntelligenceProfile = TrainingIntelligenceProfile(),
+        exactSets: Map<String, Double> = byGroup.mapValues { it.value.toDouble() },
     ): Map<String, VolumeLandmark> {
         val result = linkedMapOf<String, VolumeLandmark>()
         VOLUME_LANDMARKS_MAP.forEach { (group, triple) ->
@@ -140,12 +155,13 @@ object TrainingIntelligenceEngine {
             val max = (triple.second * scale).roundToInt().coerceAtLeast(min + 4)
             val optimal = (triple.third * scale).roundToInt().coerceIn(min, max)
             val sets = byGroup[group] ?: 0
+            val reference = exactSets[group] ?: 0.0
             val status = when {
-                sets < min -> "low"
-                sets > max -> "high"
+                reference < min -> "low"
+                reference > max -> "high"
                 else -> "optimal"
             }
-            result[group] = VolumeLandmark(sets = sets, status = status, min = min, max = max, optimal = optimal)
+            result[group] = VolumeLandmark(sets = sets, status = status, min = min, max = max, optimal = optimal, referenceSets = reference)
         }
         return result
     }
@@ -156,7 +172,7 @@ object TrainingIntelligenceEngine {
      * Accumulates working sets per 6 anatomical group using [FINE_MUSCLE_TO_RADAR].
      * Uses the current ISO week (Mon–now) to match RN's weekly volume card behaviour.
      */
-    private fun setsByGroup(history: List<HistoryEntry>, activeDraftContribution: Map<String, Int>, clock: Clock): Map<String, Int> {
+    private fun setsByGroup(history: List<HistoryEntry>, activeDraftContribution: Map<String, Int>, clock: Clock, referenceSets: Boolean): Map<String, Double> {
         val thisWeekStart = LocalDate.now(clock).with(WeekFields.ISO.dayOfWeek(), 1L)
         val weekHistory = history.filter { entry ->
             val d = parseHistoryInstant(entry.date, clock.zone)?.atZone(clock.zone)?.toLocalDate()
@@ -173,7 +189,7 @@ object TrainingIntelligenceEngine {
                 if (n > 0) {
                     val contrib = resolveContribution(ex)
                     if (contrib.isNotEmpty()) {
-                        foldContributions(contrib, FINE_MUSCLE_TO_RADAR).forEach { (bucket, frac) ->
+                        (if (referenceSets) TrainingReferenceSetPolicy.credits(ex) else foldContributions(contrib, FINE_MUSCLE_TO_RADAR)).forEach { (bucket, frac) ->
                             accumulator[bucket] = (accumulator[bucket] ?: 0.0) + n * frac
                         }
                     } else {
@@ -184,7 +200,7 @@ object TrainingIntelligenceEngine {
                 }
             }
         }
-        val base = accumulator.mapValues { it.value.roundToInt() }.toMutableMap()
+        val base = accumulator.toMutableMap()
         // Draft contribution: PPL keys title-cased → map to radar buckets
         activeDraftContribution.forEach { (k, v) ->
             val key = k.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
@@ -193,7 +209,7 @@ object TrainingIntelligenceEngine {
                 "Legs" -> "Legs"; "Core" -> "Core"
                 else -> if (key in base) key else null
             }
-            if (radarKey != null && v > 0) base[radarKey] = (base[radarKey] ?: 0) + v
+            if (radarKey != null && v > 0) base[radarKey] = (base[radarKey] ?: 0.0) + v
         }
         return base
     }
@@ -232,7 +248,7 @@ object TrainingIntelligenceEngine {
     // ── PR velocity ───────────────────────────────────────────────────────────
 
     /**
-     * Counts PR sessions in the last 30 and previous 30-60 days by tracking
+     * Counts exercise PRs (one per exercise per session) in the last 30 and previous 30-60 days by tracking
      * running e1rm (Epley formula) per exercise across chronologically sorted history.
      */
     private fun computePrVelocity(
@@ -249,22 +265,20 @@ object TrainingIntelligenceEngine {
         var prPrev30 = 0
         sorted.forEach { session ->
             val age = ageDays(session.date, clock)
-            var sessionIsPr = false
+            val sessionBests = mutableMapOf<String, Double>()
             session.exercises.forEach { ex ->
-                val key = ex.exerciseId.ifBlank { ex.name }
+                val key = ex.exerciseId.ifBlank { ex.name.trim().lowercase() }
                 val maxE1rm = ex.sets
                     .filter { PersonalBestPolicy.isAfterReset(it, session.date, prResetAt, clock.zone) }
                     .mapNotNull { TrainingSetPolicy.estimatedOneRm(ex, it) }
                     .maxOrNull()
-                if (maxE1rm != null) {
-                    val previous = runningBest[key]
-                    if (previous != null && maxE1rm > previous) sessionIsPr = true
-                    runningBest[key] = maxOf(previous ?: 0.0, maxE1rm)
-                }
+                if (maxE1rm != null) sessionBests[key] = maxOf(sessionBests[key] ?: 0.0, maxE1rm)
             }
-            if (sessionIsPr) when (age) {
-                in 0L..30L -> prLast30++
-                in 31L..60L -> prPrev30++
+            val improvedExercises = sessionBests.filter { (key, best) -> runningBest[key]?.let { best > it } == true }.keys
+            sessionBests.forEach { (key, best) -> runningBest[key] = maxOf(runningBest[key] ?: 0.0, best) }
+            when (age) {
+                in 0L..29L -> prLast30 += improvedExercises.size
+                in 30L..59L -> prPrev30 += improvedExercises.size
             }
         }
         val trend = when {
@@ -290,7 +304,12 @@ object TrainingIntelligenceEngine {
                 if (age !in 0..14) return@mapNotNull null
                 val names = session.exercises.filter { ex ->
                     val lower = ex.name.lowercase()
-                    HEAVY_COMPOUNDS.any { lower.contains(it) } && ex.sets.any { set ->
+                    val equipment = ex.equipment.orEmpty().lowercase()
+                    val excluded = listOf("dumbbell", "goblet", "kettlebell", "machine", "cable", "smith", "bodyweight", "band")
+                    val barbellEvidence = equipment == "barbell" || lower.contains("barbell") ||
+                        (equipment.isBlank() && lower in setOf("squat", "back squat", "front squat", "deadlift", "sumo deadlift", "romanian deadlift", "bench press", "overhead press", "ohp", "power clean"))
+                    barbellEvidence && excluded.none { lower.contains(it) || equipment.contains(it) } &&
+                        HEAVY_COMPOUNDS.any { lower.contains(it) } && ex.sets.any { set ->
                         TrainingSetPolicy.estimatedOneRm(ex, set) != null &&
                             ((set.rpe ?: 0.0) >= 8.0 || (set.rir ?: 99.0) <= 2.0 || set.reps in 1.0..6.0)
                     }
@@ -337,22 +356,33 @@ object TrainingIntelligenceEngine {
             "Evening" to mutableListOf<Double>(),
             "Night" to mutableListOf<Double>(),
         )
+        // Normalize each exercise to its best observed e1RM so large leg loads cannot
+        // dominate smaller lifts. A session contributes its mean within-exercise ratio.
+        val exerciseBest = mutableMapOf<String, Double>()
+        history.flatMap { it.exercises }.forEach { ex ->
+            val key = ex.exerciseId.ifBlank { ex.name.trim().lowercase() }
+            val best = ex.sets.mapNotNull { TrainingSetPolicy.estimatedOneRm(ex, it) }.maxOrNull()
+            if (best != null && best > 0) exerciseBest[key] = maxOf(exerciseBest[key] ?: 0.0, best)
+        }
         history.forEach { w ->
-            // A date-only import has no known training time and must not become a midnight session.
             if (!w.date.contains('T') && !w.date.contains(' ')) return@forEach
             val hour = parseHistoryInstant(w.date, clock.zone)?.atZone(clock.zone)?.hour ?: return@forEach
             val b = when (hour) {
                 in 5..11 -> "Morning"; in 12..16 -> "Afternoon"
                 in 17..20 -> "Evening"; else -> "Night"
             }
-            val volume = w.exercises.sumOf { ex -> ex.sets.sumOf { TrainingSetPolicy.externalLoadVolume(ex, it) } }
-            if (volume.isFinite() && volume > 0) buckets[b]?.add(volume)
+            val ratios = w.exercises.mapNotNull { ex ->
+                val key = ex.exerciseId.ifBlank { ex.name.trim().lowercase() }
+                val baseline = exerciseBest[key]?.takeIf { it > 0 } ?: return@mapNotNull null
+                ex.sets.mapNotNull { TrainingSetPolicy.estimatedOneRm(ex, it) }.maxOrNull()?.div(baseline)
+            }
+            if (ratios.isNotEmpty()) buckets[b]?.add(ratios.average())
         }
         val eligible = buckets.filterValues { it.size >= 3 }
-        if (eligible.isEmpty()) return "Log at least 3 sessions in one time window to compare performance."
+        if (eligible.size < 2) return "Log at least 3 sessions in two time windows to compare relative performance."
         val best = eligible.maxByOrNull { (_, values) -> values.average() }
             ?: return "Not enough comparable sessions yet."
-        return "${best.key} leads your logged session volume (${best.value.size} sessions)."
+        return "${best.key} leads your relative e1RM performance (${best.value.size} sessions)."
     }
 
     // ── Training age ──────────────────────────────────────────────────────────

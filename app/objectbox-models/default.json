@@ -1166,10 +1166,360 @@
         }
       ],
       "relations": []
+    },
+    {
+      "id": "17:2645883957530951052",
+      "lastPropertyId": "34:2618717526475040755",
+      "name": "CardioSessionEntity",
+      "properties": [
+        {
+          "id": "1:3507666136186156168",
+          "name": "objectBoxId",
+          "type": 6,
+          "flags": 1
+        },
+        {
+          "id": "2:2089042564333099117",
+          "name": "uid",
+          "indexId": "56:5379717153726476351",
+          "type": 9,
+          "flags": 2080
+        },
+        {
+          "id": "3:3897038245653174231",
+          "name": "sport",
+          "type": 9
+        },
+        {
+          "id": "4:7158322231955170914",
+          "name": "status",
+          "indexId": "57:2452699832758322817",
+          "type": 9,
+          "flags": 2048
+        },
+        {
+          "id": "5:2527224831114060292",
+          "name": "preparedAtEpochMs",
+          "type": 6
+        },
+        {
+          "id": "6:8195237661103320360",
+          "name": "preparedElapsedRealtimeMs",
+          "type": 6
+        },
+        {
+          "id": "7:1486626195233507437",
+          "name": "preparedBootCount",
+          "type": 5
+        },
+        {
+          "id": "8:6004438473228473336",
+          "name": "startedAtEpochMs",
+          "type": 6
+        },
+        {
+          "id": "9:2935926539310342092",
+          "name": "startedElapsedRealtimeMs",
+          "type": 6
+        },
+        {
+          "id": "10:4988306404296709144",
+          "name": "startedBootCount",
+          "type": 5
+        },
+        {
+          "id": "11:1071828080869241075",
+          "name": "endedAtEpochMs",
+          "type": 6
+        },
+        {
+          "id": "12:2890371864144913633",
+          "name": "endedElapsedRealtimeMs",
+          "type": 6
+        },
+        {
+          "id": "13:1690767091099899278",
+          "name": "endedBootCount",
+          "type": 5
+        },
+        {
+          "id": "14:7406195940524159477",
+          "name": "checkpointEpochMs",
+          "type": 6
+        },
+        {
+          "id": "15:3986147272199045616",
+          "name": "checkpointElapsedRealtimeMs",
+          "type": 6
+        },
+        {
+          "id": "16:8692281065024271260",
+          "name": "checkpointBootCount",
+          "type": 5
+        },
+        {
+          "id": "17:2937320231381798025",
+          "name": "segmentIndex",
+          "type": 5
+        },
+        {
+          "id": "18:6723512811529301656",
+          "name": "nextSequence",
+          "type": 6
+        },
+        {
+          "id": "19:8278635774420730132",
+          "name": "gapPending",
+          "type": 1
+        },
+        {
+          "id": "20:3471842852242851152",
+          "name": "distanceMeters",
+          "type": 8
+        },
+        {
+          "id": "21:9172234358737321235",
+          "name": "elapsedDurationMs",
+          "type": 6
+        },
+        {
+          "id": "22:3309776819814688453",
+          "name": "activeDurationMs",
+          "type": 6
+        },
+        {
+          "id": "23:7637271760711017651",
+          "name": "movingDurationMs",
+          "type": 6
+        },
+        {
+          "id": "24:8573531445316285205",
+          "name": "elevationGainMeters",
+          "type": 8
+        },
+        {
+          "id": "25:3989019372614694014",
+          "name": "calculationVersion",
+          "type": 5
+        },
+        {
+          "id": "26:8223789758689372982",
+          "name": "kilometerSplitsJson",
+          "type": 9
+        },
+        {
+          "id": "27:4106548276997965227",
+          "name": "mileSplitsJson",
+          "type": 9
+        },
+        {
+          "id": "28:7825151106484643893",
+          "name": "title",
+          "type": 9
+        },
+        {
+          "id": "29:7908153929837011168",
+          "name": "notes",
+          "type": 9
+        },
+        {
+          "id": "30:1664468503322254395",
+          "name": "imported",
+          "type": 1
+        },
+        {
+          "id": "31:8141439932701376908",
+          "name": "importSource",
+          "type": 9
+        },
+        {
+          "id": "32:7375408240402685204",
+          "name": "importBatchId",
+          "type": 9
+        },
+        {
+          "id": "33:7893352191083097920",
+          "name": "createdAt",
+          "type": 6
+        },
+        {
+          "id": "34:2618717526475040755",
+          "name": "updatedAt",
+          "type": 6
+        }
+      ],
+      "relations": []
+    },
+    {
+      "id": "18:2468717012129857564",
+      "lastPropertyId": "9:4318512706976657704",
+      "name": "CardioSessionEventEntity",
+      "properties": [
+        {
+          "id": "1:2459540726449429094",
+          "name": "objectBoxId",
+          "type": 6,
+          "flags": 1
+        },
+        {
+          "id": "2:5363393607961721051",
+          "name": "identity",
+          "indexId": "58:2297729665950657409",
+          "type": 9,
+          "flags": 2080
+        },
+        {
+          "id": "3:2074624163368892568",
+          "name": "sessionUid",
+          "indexId": "59:1012747753241895925",
+          "type": 9,
+          "flags": 2048
+        },
+        {
+          "id": "4:5330241566540819905",
+          "name": "commandUid",
+          "type": 9
+        },
+        {
+          "id": "5:8514511367012264412",
+          "name": "orderIndex",
+          "indexId": "60:6268649599679910752",
+          "type": 6,
+          "flags": 8
+        },
+        {
+          "id": "6:3697586948449635400",
+          "name": "type",
+          "type": 9
+        },
+        {
+          "id": "7:3134052342817861751",
+          "name": "timestampEpochMs",
+          "type": 6
+        },
+        {
+          "id": "8:7822333352527245551",
+          "name": "elapsedRealtimeMs",
+          "type": 6
+        },
+        {
+          "id": "9:4318512706976657704",
+          "name": "bootCount",
+          "type": 5
+        }
+      ],
+      "relations": []
+    },
+    {
+      "id": "19:8843109182005416064",
+      "lastPropertyId": "18:4049105597461913745",
+      "name": "CardioTrackPointEntity",
+      "properties": [
+        {
+          "id": "1:6834194487055793684",
+          "name": "objectBoxId",
+          "type": 6,
+          "flags": 1
+        },
+        {
+          "id": "2:6756518900596294574",
+          "name": "identity",
+          "indexId": "61:324095325993659990",
+          "type": 9,
+          "flags": 2080
+        },
+        {
+          "id": "3:5242611520313881372",
+          "name": "sampleIdentity",
+          "indexId": "62:162807973456418754",
+          "type": 9,
+          "flags": 2080
+        },
+        {
+          "id": "4:1161558002183136435",
+          "name": "sessionUid",
+          "indexId": "63:7826215757838185803",
+          "type": 9,
+          "flags": 2048
+        },
+        {
+          "id": "5:4930001190551910029",
+          "name": "sequence",
+          "indexId": "64:5115343225054854964",
+          "type": 6,
+          "flags": 8
+        },
+        {
+          "id": "6:1410001680780235797",
+          "name": "segmentIndex",
+          "type": 5
+        },
+        {
+          "id": "7:5845022994222640906",
+          "name": "timestampEpochMs",
+          "type": 6
+        },
+        {
+          "id": "8:1623748579861406265",
+          "name": "elapsedRealtimeMs",
+          "type": 6
+        },
+        {
+          "id": "9:6509291036285818876",
+          "name": "bootCount",
+          "type": 5
+        },
+        {
+          "id": "10:8062516477843293593",
+          "name": "latitude",
+          "type": 8
+        },
+        {
+          "id": "11:2516317703018353237",
+          "name": "longitude",
+          "type": 8
+        },
+        {
+          "id": "12:7806950743792801897",
+          "name": "accuracyMeters",
+          "type": 8
+        },
+        {
+          "id": "13:5185716130350805566",
+          "name": "altitudeMeters",
+          "type": 8
+        },
+        {
+          "id": "14:560787041028050972",
+          "name": "verticalAccuracyMeters",
+          "type": 8
+        },
+        {
+          "id": "15:3799570118693874893",
+          "name": "speedMetersPerSecond",
+          "type": 8
+        },
+        {
+          "id": "16:7472444527581096442",
+          "name": "bearingDegrees",
+          "type": 8
+        },
+        {
+          "id": "17:294238626220965899",
+          "name": "quality",
+          "type": 9
+        },
+        {
+          "id": "18:4049105597461913745",
+          "name": "qualityVersion",
+          "type": 5
+        }
+      ],
+      "relations": []
     }
   ],
-  "lastEntityId": "16:5759065875517646429",
-  "lastIndexId": "55:7679737323583470378",
+  "lastEntityId": "19:8843109182005416064",
+  "lastIndexId": "64:5115343225054854964",
   "lastRelationId": "0:0",
   "lastSequenceId": "0:0",
   "modelVersion": 5,

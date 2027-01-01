@@ -1,35 +1,67 @@
 package com.ironlog.app.ui.screens.onboarding.steps
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ironlog.app.domain.intelligence.INTELLIGENCE_MODE_CLOUD_AI
+import com.ironlog.app.ui.context.useTheme
+import com.ironlog.app.ui.screens.onboarding.OnboardingPageHeader
+import com.ironlog.app.ui.screens.onboarding.OnboardingPrimaryButton
+import com.ironlog.app.ui.screens.onboarding.OnboardingRow
+import com.ironlog.app.ui.screens.onboarding.OnboardingScrollablePage
+import com.ironlog.app.ui.screens.onboarding.OnboardingSection
+import com.ironlog.app.ui.screens.onboarding.OnboardingTrainingProfilePreview
+import com.ironlog.app.ui.screens.onboarding.onboardingDayList
+import com.ironlog.app.ui.screens.onboarding.onboardingGoalLabel
+import com.ironlog.app.ui.screens.onboarding.onboardingProgressionLabel
+import com.ironlog.app.ui.screens.onboarding.onboardingSpec
+import com.ironlog.app.ui.screens.onboarding.rememberOnboardingMotion
+import com.ironlog.app.ui.theme.IronLogType
+import com.ironlog.app.ui.theme.Text
+import com.ironlog.app.ui.theme.appCardSpacedBy
 import com.ironlog.app.ui.theme.appGapDp
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import com.ironlog.app.ui.theme.Text
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.ironlog.app.R
-import com.ironlog.app.ui.screens.onboarding.GlowButton
-import com.ironlog.app.ui.screens.onboarding.OnboardingConfig
-import com.ironlog.app.ui.screens.onboarding.OnboardingScrollablePage
-import com.ironlog.app.ui.screens.onboarding.OnboardingTrainingProfilePreview
-import com.ironlog.app.ui.screens.onboarding.ParticleField
-import com.ironlog.app.ui.screens.onboarding.SetupReward
-import com.ironlog.app.ui.screens.onboarding.supportingMascotSizeDp
-import kotlin.math.roundToInt
+
+/** Setup pages a review row returns to. Kept in step with the pager order in OnboardingScreen. */
+object OnboardingReviewPage {
+    const val PROFILE = 1
+    const val BASELINE = 2
+    const val PROGRESSION = 3
+    const val SCHEDULE = 4
+    const val GOAL = 5
+    const val COACHING = 6
+    const val ACCESS = 7
+    const val STARTER_PLAN = 8
+}
 
 @Composable
 fun Step8Complete(
@@ -43,204 +75,143 @@ fun Step8Complete(
     notificationsGranted: Boolean,
     profilePreview: OnboardingTrainingProfilePreview,
     onStartTraining: () -> Unit,
+    isCompleting: Boolean = false,
+    starterPlanName: String? = null,
+    selectedDayIndices: Set<Int> = emptySet(),
+    onEdit: (page: Int) -> Unit = {},
 ) {
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(OnboardingConfig.bgDark),
+    var baselineExpanded by rememberSaveable { mutableStateOf(false) }
+    val c = useTheme()
+    val motion = rememberOnboardingMotion()
+    val edit: (Int) -> Unit = { page -> if (!isCompleting) onEdit(page) }
+    val days = if (selectedDayIndices.isEmpty()) "$weeklyGoalDays days a week" else onboardingDayList(selectedDayIndices)
+
+    OnboardingScrollablePage(
+        footer = {
+            OnboardingPrimaryButton(
+                text = if (isCompleting) "Saving setup…" else "Save and open IronLog",
+                enabled = !isCompleting,
+                onClick = onStartTraining,
+            )
+        },
     ) {
-        val mascotSize = supportingMascotSizeDp(
-            availableHeightDp = maxHeight.value.roundToInt(),
-            fontScale = LocalDensity.current.fontScale,
+        OnboardingPageHeader(
+            title = "Review your setup",
+            body = "Save these preferences to start training as ${userName.ifBlank { "Athlete" }}. Tap a row to change it.",
         )
-        ParticleField()
+        Spacer(Modifier.height(appGapDp(20.dp)))
 
-            OnboardingScrollablePage(
-                backgroundColor = Color.Transparent,
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.forgefox_20_clipboard),
-                    contentDescription = "Forge Fox holding a training profile",
-                    modifier = Modifier.size(mascotSize.dp),
-                )
-                Spacer(Modifier.height(appGapDp(8.dp)))
-                Text(
-                    text = "TRAINING PROFILE READY",
-                    color = OnboardingConfig.accentBlue,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.4.sp,
-                    textAlign = TextAlign.Center,
-                )
-
-                Spacer(Modifier.height(appGapDp(20.dp)))
-
-                val displayName = userName.ifBlank { "Athlete" }
-                Text(
-                    text          = displayName,
-                    color         = OnboardingConfig.accentBlue,
-                    fontSize      = 30.sp,
-                    fontWeight    = FontWeight.ExtraBold,
-                    letterSpacing = 0.sp,
-                    textAlign     = TextAlign.Center,
-                )
-
-                Spacer(Modifier.height(appGapDp(8.dp)))
-
-                Text(
-                    text          = "Your provisional profile is ready",
-                    color         = OnboardingConfig.textPrimary,
-                    fontSize      = 20.sp,
-                    fontWeight    = FontWeight.ExtraBold,
-                    letterSpacing = 0.sp,
-                    textAlign     = TextAlign.Center,
-                )
-
-                Spacer(Modifier.height(appGapDp(24.dp)))
-
-                Text(
-                    text      = "IronLog will use your self-reported onboarding baseline to seed a reduced-trust starting profile. Verified training will refine it.",
-                    color     = OnboardingConfig.textMuted,
-                    fontSize  = 13.sp,
-                    lineHeight = 19.sp,
-                    textAlign = TextAlign.Center,
-                )
-
-                Spacer(Modifier.height(appGapDp(22.dp)))
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(OnboardingConfig.surfaceDark, RoundedCornerShape(20.dp))
-                        .border(1.dp, OnboardingConfig.cardBorder, RoundedCornerShape(20.dp))
-                        .appPadding(18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text("Baseline ready to save", color = OnboardingConfig.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-                    Spacer(Modifier.height(appGapDp(6.dp)))
-                    Text(
-                        "${profilePreview.provisionalRankLabel} · Level ${profilePreview.seededLevel} · ${profilePreview.seededXp} XP",
-                        color = OnboardingConfig.accentGold,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(appGapDp(6.dp)))
-                    Text(
-                        "Estimated from ${profilePreview.estimatedLifetimeSessions} lifetime sessions",
-                        color = OnboardingConfig.textMuted,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(appGapDp(14.dp)))
-                    profilePreview.estimatedStats.entries.chunked(2).forEach { row ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = appSpacedBy(10.dp),
-                        ) {
-                            row.forEach { (label, value) ->
-                                Column(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .background(OnboardingConfig.bgDark.copy(alpha = 0.58f), RoundedCornerShape(14.dp))
-                                        .appPadding(10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                ) {
-                                    Text(label, color = OnboardingConfig.textFaint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    Text(value.toString(), color = OnboardingConfig.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Black)
-                                }
-                            }
-                            if (row.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                        Spacer(Modifier.height(appGapDp(10.dp)))
-                    }
-                    Text(
-                        "Supported starting badges",
-                        color = OnboardingConfig.textFaint,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(Modifier.height(appGapDp(4.dp)))
-                    Text(
-                        profilePreview.supportedBadgeLabels.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-                            ?: "No exposure milestone badges yet",
-                        color = OnboardingConfig.textMuted,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        textAlign = TextAlign.Center,
-                    )
-                    Spacer(Modifier.height(appGapDp(10.dp)))
-                    Text(
-                        "Verified workouts add proof XP, preserve this one-time baseline, and refine and build on rank and stats without double counting.",
-                        color = OnboardingConfig.accentBlue,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-
-                Spacer(Modifier.height(appGapDp(18.dp)))
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(OnboardingConfig.surfaceDark, RoundedCornerShape(20.dp))
-                        .appPadding(18.dp),
-                    verticalArrangement = appSpacedBy(12.dp),
-                ) {
-                    SummaryLine("Goal", goalMode.toDisplayLabel())
-                    SummaryLine("Progression", progressionStyle.toDisplayLabel())
-                    SummaryLine("Weekly target", "$weeklyGoalDays days / week")
-                    SummaryLine("Weight unit", weightUnit.uppercase())
-                    SummaryLine("AI mode", intelligenceMode.toDisplayLabel())
-                    SummaryLine("Health context", if (healthConnectGranted) "Read-only access" else "Not connected")
-                    SummaryLine("Reminders", if (notificationsGranted) "Enabled" else "Not enabled")
-                }
-
-                Spacer(Modifier.height(appGapDp(18.dp)))
-                SetupReward("Next: choose a starter plan or enter the app with an empty workspace", Modifier.fillMaxWidth())
-                Spacer(Modifier.height(appGapDp(18.dp)))
-
-                GlowButton(
-                    text    = stringResource(R.string.onb_arise_cta),
-                    onClick = onStartTraining,
-                )
+        Column(verticalArrangement = appCardSpacedBy(12.dp)) {
+            OnboardingSection(title = "Plan") {
+                ReviewRow("Starter plan", starterPlanName ?: "None selected", OnboardingReviewPage.STARTER_PLAN, edit,
+                    divider = false, muted = starterPlanName == null)
             }
+            OnboardingSection(title = "Training") {
+                ReviewRow("Goal", onboardingGoalLabel(goalMode), OnboardingReviewPage.GOAL, edit)
+                ReviewRow("Progression", onboardingProgressionLabel(progressionStyle), OnboardingReviewPage.PROGRESSION, edit)
+                ReviewRow("Training days", days, OnboardingReviewPage.SCHEDULE, edit)
+                ReviewRow("Weight unit", weightUnit.uppercase(), OnboardingReviewPage.BASELINE, edit, divider = false)
+            }
+            OnboardingSection(title = "Coaching and access") {
+                ReviewRow("Coaching", if (intelligenceMode == INTELLIGENCE_MODE_CLOUD_AI) "Cloud" else "On-device",
+                    OnboardingReviewPage.COACHING, edit)
+                ReviewRow("Health context", if (healthConnectGranted) "Read-only access" else "Not connected",
+                    OnboardingReviewPage.ACCESS, edit, muted = !healthConnectGranted)
+                ReviewRow("Notifications", if (notificationsGranted) "Allowed" else "Not allowed",
+                    OnboardingReviewPage.ACCESS, edit, divider = false, muted = !notificationsGranted)
+            }
+            OnboardingSection(title = "Profile") {
+                ReviewRow("Name", userName.ifBlank { "Athlete" }, OnboardingReviewPage.PROFILE, edit, muted = userName.isBlank())
+                val turn by animateFloatAsState(if (baselineExpanded) 180f else 0f, onboardingSpec(motion, 200), label = "baselineChevron")
+                OnboardingRow(
+                    title = "Baseline estimate",
+                    value = profilePreview.provisionalRankLabel,
+                    valueColor = c.subtext,
+                    divider = false,
+                    onClick = { baselineExpanded = !baselineExpanded },
+                    onClickLabel = if (baselineExpanded) "Hide baseline details" else "Review baseline estimate",
+                    modifier = Modifier.semantics { stateDescription = if (baselineExpanded) "Expanded" else "Collapsed" },
+                    trailing = {
+                        Icon(Icons.Filled.ExpandMore, contentDescription = null, tint = c.muted, modifier = Modifier.rotate(turn))
+                    },
+                )
+                AnimatedVisibility(
+                    visible = baselineExpanded,
+                    enter = if (motion) expandVertically() + fadeIn() else fadeIn(onboardingSpec(false)),
+                    exit = if (motion) shrinkVertically() + fadeOut() else fadeOut(onboardingSpec(false)),
+                ) {
+                    BaselineDetails(profilePreview, onAdjust = { edit(OnboardingReviewPage.BASELINE) })
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun SummaryLine(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            label,
-            modifier = Modifier.weight(1f),
-            color = OnboardingConfig.textMuted,
-            fontSize = 12.sp,
-        )
-        Spacer(Modifier.width(appGapDp(16.dp)))
-        Text(
-            value,
-            modifier = Modifier.weight(1f),
-            color = OnboardingConfig.accentBlue,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.End,
-        )
-    }
+private fun ReviewRow(
+    label: String,
+    value: String,
+    page: Int,
+    onEdit: (Int) -> Unit,
+    divider: Boolean = true,
+    muted: Boolean = false,
+) {
+    val c = useTheme()
+    OnboardingRow(
+        title = label,
+        value = value,
+        valueColor = if (muted) c.muted else c.text,
+        divider = divider,
+        onClick = { onEdit(page) },
+        onClickLabel = "Change $label",
+    )
 }
 
-private fun String.toDisplayLabel(): String =
-    lowercase()
-        .split("_")
-        .filter { it.isNotBlank() }
-        .joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+@Composable
+private fun BaselineDetails(profilePreview: OnboardingTrainingProfilePreview, onAdjust: () -> Unit) {
+    val c = useTheme()
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
+        verticalArrangement = appSpacedBy(8.dp),
+    ) {
+        Text("Baseline ready to save", color = c.text, fontSize = IronLogType.body.fontSize.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "Your self-reported onboarding baseline is an estimate. Logged workouts refine it.",
+            color = c.subtext, fontSize = IronLogType.meta.fontSize.sp, lineHeight = IronLogType.meta.lineHeight.sp,
+        )
+        Text(
+            "${profilePreview.provisionalRankLabel} · Level ${profilePreview.seededLevel} · ${profilePreview.seededXp} XP · " +
+                "estimated from ${profilePreview.estimatedLifetimeSessions} lifetime sessions",
+            color = c.text, fontSize = IronLogType.meta.fontSize.sp, lineHeight = IronLogType.meta.lineHeight.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        profilePreview.estimatedStats.entries.chunked(4).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { (label, value) ->
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .background(c.surface, RoundedCornerShape(12.dp))
+                            .appPadding(horizontal = 8.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(label, color = c.muted, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(value.toString(), color = c.text, fontSize = IronLogType.section.fontSize.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+        Text("Supported starting badges", color = c.muted, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight.Bold)
+        Text(
+            profilePreview.supportedBadgeLabels.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+                ?: "No exposure milestone badges yet",
+            color = c.subtext, fontSize = IronLogType.meta.fontSize.sp, lineHeight = IronLogType.meta.lineHeight.sp,
+        )
+        Text(
+            "Verified workouts add proof XP, preserve this one-time baseline, and refine and build on rank and stats without double counting.",
+            color = c.muted, fontSize = IronLogType.meta.fontSize.sp, lineHeight = IronLogType.meta.lineHeight.sp,
+        )
+        OnboardingRow(title = "Adjust baseline answers", divider = false, onClick = onAdjust)
+    }
+}

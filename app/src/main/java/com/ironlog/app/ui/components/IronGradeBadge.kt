@@ -17,14 +17,14 @@ fun IronGradeBadge(
 ) {
     Image(
         painter = painterResource(ironGradeDrawable(rank)),
-        contentDescription = "$rank Iron Ledger badge",
+        contentDescription = "$rank grade badge",
         contentScale = ContentScale.Fit,
         modifier = modifier,
     )
 }
 
 @DrawableRes
-private fun ironGradeDrawable(rank: String): Int = when (rank) {
+internal fun ironGradeDrawable(rank: String): Int = when (rank) {
     "Uncalibrated", "E" -> R.drawable.iron_grade_uncalibrated
     "Graphite", "D" -> R.drawable.iron_grade_graphite
     "Iron", "C" -> R.drawable.iron_grade_iron

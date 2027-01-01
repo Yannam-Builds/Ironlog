@@ -53,7 +53,7 @@ class HomeWorkoutPillLayoutTest {
             }
         }
 
-        compose.onNodeWithText("START WITHOUT PLAN").performClick()
+        compose.onNodeWithText("Start without a plan").performClick()
 
         compose.runOnIdle {
             assertEquals(
@@ -92,6 +92,7 @@ class HomeWorkoutPillLayoutTest {
                 }
             }
         }
+        compose.onNodeWithText("Start another day · 5 days").performScrollTo().performClick()
         val recommended = compose.onNodeWithText("LEGS").getUnclippedBoundsInRoot()
         val ordinary = compose.onNodeWithText("PUSH").getUnclippedBoundsInRoot()
         assertEquals("Pill widths", (recommended.right - recommended.left).value, (ordinary.right - ordinary.left).value, 0.5f)

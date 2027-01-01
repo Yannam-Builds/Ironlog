@@ -28,17 +28,20 @@ object TypographyFonts {
         TypographyFont("sourcesans3", "Source Sans 3", 200, 900),
     )
 
-    fun resolve(id: Any?): TypographyFont = all.firstOrNull { it.id == id } ?: all.first()
+    const val DEFAULT_FONT_ID = "inter"
+
+    fun resolve(id: Any?): TypographyFont = all.firstOrNull { it.id == id }
+        ?: all.first { it.id == DEFAULT_FONT_ID }
 }
 
 enum class TypographyPreset(val id: String, val label: String, val body: Int, val labels: Int, val headings: Int) {
     ORIGINAL("original", "Original", 400, 500, 700),
-    LIGHT("light", "Light", 350, 450, 450),
+    LIGHT("light", "Light", 350, 450, 600),
     REGULAR("regular", "Regular", 400, 500, 600),
     BOLD("bold", "Bold", 500, 650, 750),
 }
 
-data class TypographySelection(val fontId: String = "lexend", val preset: TypographyPreset = TypographyPreset.ORIGINAL) {
+data class TypographySelection(val fontId: String = TypographyFonts.DEFAULT_FONT_ID, val preset: TypographyPreset = TypographyPreset.ORIGINAL) {
     val font: TypographyFont get() = TypographyFonts.resolve(fontId)
 
     fun weightFor(originalWeight: Int): Int {

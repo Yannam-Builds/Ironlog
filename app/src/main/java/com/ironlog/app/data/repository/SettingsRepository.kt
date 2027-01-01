@@ -20,16 +20,64 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 
 const val PR_RESET_AT_KEY = "pr_reset_at_epoch_ms"
+const val CARDIO_DISTANCE_UNIT_KEY = "cardio_distance_unit"
+const val CARDIO_MAP_THEME_KEY = "cardio_map_theme"
+const val CARDIO_ROUTE_COLOR_KEY = "cardio_route_color"
+private val CARDIO_MAP_LAYERS = setOf("AUTO", "LIGHT", "DARK", "TERRAIN", "SATELLITE")
+private val HEX_COLOR = Regex("#[0-9A-Fa-f]{6}")
+const val CARDIO_VOICE_ENABLED_KEY = "cardio_voice_enabled"
+const val ONE_RM_FORMULA_KEY = "exercise_progress_one_rm_formula"
 
 /** Translation of settingsRepository.js. */
 class SettingsRepository(
     private val settingsBox: Box<AppSettingEntity> = ObjectBox.store.boxFor(AppSettingEntity::class.java),
     private val json: Json = Json { ignoreUnknownKeys = true },
 ) {
+    /** Display-only formula choice; canonical personal records keep their original policy. */
+    fun observeOneRmFormula(): Flow<com.ironlog.app.domain.training.OneRmFormula> =
+        observeStrings(setOf(ONE_RM_FORMULA_KEY))
+            .map { com.ironlog.app.domain.training.OneRmFormula.fromSetting(it[ONE_RM_FORMULA_KEY]) }
+            .distinctUntilChanged()
+
+    suspend fun setOneRmFormula(formula: com.ironlog.app.domain.training.OneRmFormula) =
+        setString(ONE_RM_FORMULA_KEY, formula.name)
+
+    fun observeCardioDistanceUnit(): Flow<com.ironlog.app.domain.cardio.CardioDistanceUnit> =
+        observeStrings(setOf(CARDIO_DISTANCE_UNIT_KEY, "ironlog_settings"))
+            .map { values -> resolveCardioDistanceUnit(values[CARDIO_DISTANCE_UNIT_KEY], values["ironlog_settings"]) }
+            .distinctUntilChanged()
+
+    suspend fun setCardioDistanceUnit(unit: com.ironlog.app.domain.cardio.CardioDistanceUnit) =
+        setString(CARDIO_DISTANCE_UNIT_KEY, unit.name)
+
+    fun observeCardioVoiceEnabled(): Flow<Boolean> = observeStrings(setOf(CARDIO_VOICE_ENABLED_KEY))
+        .map { it[CARDIO_VOICE_ENABLED_KEY] == "true" }.distinctUntilChanged()
+
+    suspend fun setCardioVoiceEnabled(enabled: Boolean) = setString(CARDIO_VOICE_ENABLED_KEY, enabled.toString())
+
+    /** Cardio map layer: AUTO follows the app theme; LIGHT/DARK/TERRAIN/SATELLITE are owner picks. Unknown reads as AUTO. */
+    fun observeCardioMapTheme(): Flow<String> = observeStrings(setOf(CARDIO_MAP_THEME_KEY))
+        .map { values -> values[CARDIO_MAP_THEME_KEY]?.takeIf { it in CARDIO_MAP_LAYERS } ?: "AUTO" }
+        .distinctUntilChanged()
+
+    suspend fun setCardioMapTheme(mode: String) {
+        require(mode in CARDIO_MAP_LAYERS)
+        setString(CARDIO_MAP_THEME_KEY, mode)
+    }
+
+    /** Route line colour as #RRGGBB, or null when it should follow the app theme accent. */
+    fun observeCardioRouteColor(): Flow<String?> = observeStrings(setOf(CARDIO_ROUTE_COLOR_KEY))
+        .map { values -> values[CARDIO_ROUTE_COLOR_KEY]?.takeIf { HEX_COLOR.matches(it) } }.distinctUntilChanged()
+
+    suspend fun setCardioRouteColor(hex: String?) {
+        require(hex == null || HEX_COLOR.matches(hex))
+        setString(CARDIO_ROUTE_COLOR_KEY, hex ?: "THEME")
+    }
+
     private fun findSettingRow(key: String): AppSettingEntity? =
         settingsBox.query(AppSettingEntity_.key.equal(key)).build().use { it.findFirst() }
 
-    suspend fun getSetting(key: String): Any? = withContext(Dispatchers.IO) {
+    suspend fun getSetting(key: String): Any? = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         require(key.isNotBlank()) { "key must not be empty" }
         val row = findSettingRow(key) ?: return@withContext null
         when (row.valueType) {
@@ -45,7 +93,7 @@ class SettingsRepository(
     suspend fun getSettingBoolean(key: String): Boolean? = getSetting(key) as? Boolean
     suspend fun getSettingNumber(key: String): Double? = getSetting(key) as? Double
 
-    suspend fun setSetting(key: String, value: Any?, valueType: String = "string") = withContext(Dispatchers.IO) {
+    suspend fun setSetting(key: String, value: Any?, valueType: String = "string") = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         require(key.isNotBlank()) { "key must not be empty" }
         val serialized = when (valueType) {
             "json" -> when (value) {
@@ -73,7 +121,7 @@ class SettingsRepository(
         }
     }
 
-    suspend fun removeSetting(key: String) = withContext(Dispatchers.IO) {
+    suspend fun removeSetting(key: String) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         require(key.isNotBlank()) { "key must not be empty" }
         findSettingRow(key)?.let { settingsBox.remove(it) }
     }
@@ -94,15 +142,48 @@ class SettingsRepository(
      * `"\"...\""` rather than the raw JSON text.  This function transparently unwraps that
      * old encoding so the first-restart-after-upgrade path keeps working without a migration.
      */
-    suspend fun getString(key: String): String? = withContext(Dispatchers.IO) {
+    suspend fun getString(key: String): String? = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         decodeString(findSettingRow(key))
     }
 
     /** For an IO caller's existing database transaction; never switches transaction threads. */
     fun getStringBlocking(key: String): String? = decodeString(findSettingRow(key))
 
+    /** Called by a rest-policy mutation on its transaction thread, after any queued writes. */
+    internal fun validateRestEditorTargetBlocking(target: RestEditorTarget, editingPlan: Boolean) {
+        val store = settingsBox.store
+        check(getStringBlocking("active_workout_id") == target.workoutUid) { "This workout is no longer active." }
+        val workout = store.boxFor(com.ironlog.app.data.objectbox.WorkoutEntity::class.java)
+            .query(com.ironlog.app.data.objectbox.WorkoutEntity_.uid.equal(target.workoutUid)).build().use { it.findFirst() }
+        check(workout != null && workout.status == "active") { "This workout is no longer active." }
+        val row = store.boxFor(com.ironlog.app.data.objectbox.WorkoutExerciseEntity::class.java)
+            .query(com.ironlog.app.data.objectbox.WorkoutExerciseEntity_.uid.equal(target.rowUid)).build().use { it.findFirst() }
+        check(row != null && row.workoutUid == target.workoutUid && row.exerciseUid == target.exerciseUid) {
+            "This exercise changed or was removed. Open its rest editor again."
+        }
+        target.planRowUid?.let { uid ->
+            val planRow = store.boxFor(com.ironlog.app.data.objectbox.PlanExerciseEntity::class.java)
+                .query(com.ironlog.app.data.objectbox.PlanExerciseEntity_.uid.equal(uid)).build().use { it.findFirst() }
+            check(planRow != null && planRow.planDayUid == workout.planDayUid &&
+                (!editingPlan || planRow.exerciseUid == target.exerciseUid)) {
+                "This plan exercise changed. Open its rest editor again."
+            }
+        }
+    }
+
+    /** Atomic read/modify/write of related portable JSON policies, entirely on one IO transaction thread. */
+    suspend fun mutateJsonStrings(keys: Set<String>, update: (Map<String, String?>) -> Map<String, String>) =
+        withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
+            require(keys.isNotEmpty() && keys.all(String::isNotBlank))
+            settingsBox.store.runInTx {
+                val values = update(keys.associateWith(::getStringBlocking))
+                require(values.keys == keys) { "Policy update changed its key scope" }
+                values.forEach { (key, value) -> setStringBlocking(key, value, "json") }
+            }
+        }
+
     /** Consume a navigation request only if it is still the one the caller observed. */
-    suspend fun consumeString(key: String, expected: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun consumeString(key: String, expected: String): Boolean = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         settingsBox.store.callInTx {
             val row = findSettingRow(key)
             if (row == null || decodeString(row) != expected) false
@@ -121,8 +202,8 @@ class SettingsRepository(
     suspend fun saveRecoveryCheckIn(
         input: com.ironlog.app.domain.intelligence.ManualRecoveryInput,
         painFlags: Set<String>, nowEpochMs: Long = System.currentTimeMillis(),
-    ) = withContext(Dispatchers.IO) {
-        val regions = com.ironlog.app.domain.intelligence.RECOVERY_REGIONS
+    ) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
+        val regions = com.ironlog.app.domain.intelligence.RECOVERY_PAIN_REGIONS
         require(painFlags.all { it in regions }) { "Unknown pain region." }
         val encoded = com.ironlog.app.domain.intelligence.RecoveryCheckInCodec.encode(input, nowEpochMs)
         val values = mapOf("manual_recovery_input" to encoded) + regions.associate { "pain_flag_$it" to (it in painFlags).toString() }
@@ -154,7 +235,7 @@ class SettingsRepository(
      * Stores [value] verbatim — does NOT go through [setSetting]'s [JsonPrimitive] encoding
      * path, which would double-encode a JSON string into `"\"...escaped...\"".
      */
-    suspend fun setString(key: String, value: String, valueType: String = "string") = withContext(Dispatchers.IO) {
+    suspend fun setString(key: String, value: String, valueType: String = "string") = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         require(key.isNotBlank()) { "key must not be empty" }
         val now = System.currentTimeMillis()
         val existing = findSettingRow(key)
@@ -178,7 +259,7 @@ class SettingsRepository(
         matchKey: String,
         expectedValue: String,
         values: Map<String, Long>,
-    ): Boolean = withContext(Dispatchers.IO) {
+    ): Boolean = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         require(matchKey.isNotBlank() && expectedValue.isNotBlank())
         require(values.isNotEmpty() && values.keys.all(String::isNotBlank))
         settingsBox.store.callInTx {
@@ -196,7 +277,7 @@ class SettingsRepository(
         }
     }
 
-    suspend fun setLongSettingsAtomically(values: Map<String, Long>) = withContext(Dispatchers.IO) {
+    suspend fun setLongSettingsAtomically(values: Map<String, Long>) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         require(values.isNotEmpty() && values.keys.all(String::isNotBlank))
         settingsBox.store.runInTx {
             val now = System.currentTimeMillis()
@@ -215,7 +296,7 @@ class SettingsRepository(
      * Starts a new PR era without deleting workout history. The cutoff and all legacy/manual
      * summaries change in one ObjectBox transaction, so observers never rebuild from half a reset.
      */
-    suspend fun resetPersonalBests(nowEpochMs: Long = System.currentTimeMillis()) = withContext(Dispatchers.IO) {
+    suspend fun resetPersonalBests(nowEpochMs: Long = System.currentTimeMillis()) = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         require(nowEpochMs > 0L) { "PR reset timestamp must be positive" }
         settingsBox.store.runInTx {
             val values = mapOf(
@@ -235,7 +316,7 @@ class SettingsRepository(
         }
     }
 
-    suspend fun getPersonalBestResetAt(): Instant? = withContext(Dispatchers.IO) {
+    suspend fun getPersonalBestResetAt(): Instant? = withContext(com.ironlog.app.data.objectbox.DatabaseIo) {
         parsePersonalBestResetAt(decodeString(findSettingRow(PR_RESET_AT_KEY)))
     }
 
@@ -287,3 +368,14 @@ fun parsePersonalBestResetAt(raw: String?): Instant? = raw
     ?.toLongOrNull()
     ?.takeIf { it > 0L }
     ?.let { runCatching { Instant.ofEpochMilli(it) }.getOrNull() }
+
+/** Explicit cardio choice stays independent of later weight-unit changes. */
+internal fun resolveCardioDistanceUnit(explicit: String?, settings: String?): com.ironlog.app.domain.cardio.CardioDistanceUnit {
+    val unit = explicit?.let { value -> com.ironlog.app.domain.cardio.CardioDistanceUnit.entries.firstOrNull { it.name == value } }
+    if (unit != null) return unit
+    val weight = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(settings ?: "{}").let {
+        (it as? kotlinx.serialization.json.JsonObject)?.get("weightUnit")?.jsonPrimitive?.content
+    } }.getOrNull()
+    return if (explicit == null && weight == "lbs") com.ironlog.app.domain.cardio.CardioDistanceUnit.MILES
+        else com.ironlog.app.domain.cardio.CardioDistanceUnit.KILOMETERS
+}

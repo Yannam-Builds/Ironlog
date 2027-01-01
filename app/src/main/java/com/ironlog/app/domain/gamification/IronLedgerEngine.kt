@@ -136,8 +136,8 @@ class IronLedgerEngine(
         val lastDate = qualified.lastOrNull()?.date?.let(::parseInstant) ?: now
         val tenureDays = firstDate?.let { ChronoUnit.DAYS.between(it, lastDate).toInt().coerceAtLeast(0) } ?: 0
         val qualifyingWeeks = qualified.mapNotNull { weekKey(it.date) }.distinct().size
-        val integrity = integrityScore(qualified, qualified)
-        val events = buildEvents(qualified, qualified, integrity)
+        val integrity = integrityScore(sorted, qualified, now)
+        val events = buildEvents(sorted, qualified, integrity)
         val baseline = BaselineCalibrationEngine().calculate(calibration)
         val verifiedXp = events.sumOf { it.xp.toLong() }.coerceAtLeast(0L)
         val totalXp = (effectiveBaselineXp ?: baseline.xp).coerceAtLeast(0L) + verifiedXp
@@ -159,18 +159,17 @@ class IronLedgerEngine(
                 add(IronGradeGate(ng, "Qualifying weeks", qualifyingWeeks, ng.minQualifyingWeeks, qualifyingWeeks >= ng.minQualifyingWeeks))
                 add(IronGradeGate(ng, "Training tenure", tenureDays, ng.minTenureDays, tenureDays >= ng.minTenureDays))
                 // Integrity gate only applies for OBSIDIAN and above
-                if (ng.ordinal >= IronGrade.OBSIDIAN.ordinal) {
-                    val required = if (ng.ordinal >= IronGrade.APEX.ordinal) 95 else 88
-                    val threshold = required / 100.0
+                gradeMinimumIntegrity(ng)?.let { threshold ->
+                    val required = (threshold * 100).roundToInt()
                     add(IronGradeGate(ng, "Integrity", (integrity * 100).roundToInt(), required, integrity >= threshold))
                 }
-                if (ng.ordinal >= IronGrade.IRIDIUM.ordinal) {
+                gradeMinimumBalance(ng)?.let { minimum ->
                     val balance = listOf(
                         verifiedStats.strength,
                         verifiedStats.hypertrophy,
                         verifiedStats.discipline,
                     ).average().roundToInt()
-                    add(IronGradeGate(ng, "Balanced signals", balance, 300, balance >= 300))
+                    add(IronGradeGate(ng, "Balanced signals", balance, minimum, balance >= minimum))
                 }
             }
         }.orEmpty()
@@ -267,9 +266,8 @@ class IronLedgerEngine(
             verifiedSessions >= grade.minVerifiedSessions &&
                 qualifyingWeeks >= grade.minQualifyingWeeks &&
                 tenureDays >= grade.minTenureDays &&
-                (grade.ordinal < IronGrade.OBSIDIAN.ordinal || integrity >= 0.88) &&
-                (grade.ordinal < IronGrade.IRIDIUM.ordinal || balance >= 300.0) &&
-                (grade.ordinal < IronGrade.APEX.ordinal || integrity >= 0.95)
+                (gradeMinimumIntegrity(grade)?.let { integrity >= it } ?: true) &&
+                (gradeMinimumBalance(grade)?.let { balance >= it } ?: true)
         } ?: IronGrade.UNCALIBRATED
     }
 
@@ -314,10 +312,18 @@ class IronLedgerEngine(
     private fun integrityScore(
         history: List<HistoryEntry>,
         qualified: List<HistoryEntry>,
+        now: Instant,
     ): Double {
-        if (history.isEmpty()) return 1.0
-        val dailyMax = qualified.groupingBy { dayKey(it.date) ?: it.date }.eachCount().values.maxOrNull() ?: 0
-        val veryShort = history.count { it.duration in 1 until 10 * 60 }
+        // A rolling anti-abuse product policy, not a clinical assessment. Old/imported
+        // proof stays in history and retains equal credit; its penalties are not permanent.
+        val start = now.minusSeconds(90L * 86400)
+        fun isRecent(entry: HistoryEntry): Boolean = parseInstant(entry.date)?.let {
+            !it.isBefore(start) && !it.isAfter(now)
+        } == true
+        val recent = history.filter(::isRecent)
+        if (recent.isEmpty()) return 1.0
+        val dailyMax = qualified.filter(::isRecent).groupingBy { dayKey(it.date) ?: it.date }.eachCount().values.maxOrNull() ?: 0
+        val veryShort = recent.count { it.duration in 1 until 10 * 60 }
         var score = 1.0
         if (dailyMax > 2) score -= (dailyMax - 2) * 0.12
         score -= veryShort * 0.03

@@ -1,7 +1,10 @@
 ﻿package com.ironlog.app.ui.screens.settings
 
+import androidx.compose.runtime.mutableIntStateOf
 import com.ironlog.app.ui.theme.appPadding
 import com.ironlog.app.ui.theme.appSpacedBy
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.style.TextAlign
 import com.ironlog.app.ui.theme.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +39,7 @@ import com.ironlog.app.ui.components.ScreenHeader
 import com.ironlog.app.ui.context.useTheme
 import com.ironlog.app.ui.theme.IronLogType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -54,23 +59,45 @@ fun RestoreDataScreen(
     onOpenDataPortability: (String) -> Unit = {},
     settingsRepository: SettingsRepository = SettingsRepository(),
     importExportRepository: ImportExportRepository = ImportExportRepository(),
+    onRestoreComplete: () -> Unit = {},
 ) {
     val c = useTheme()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var backupHealth by remember { mutableStateOf("unknown") }
     var selectedSource by remember { mutableStateOf("strong_csv") }
-    var step by remember { mutableStateOf(1) }
+    var step by remember { mutableIntStateOf(1) }
     var encryptedBackups by remember { mutableStateOf<List<File>>(emptyList()) }
     var selectedEncrypted by remember { mutableStateOf<File?>(null) }
+    var selectedDocument by remember { mutableStateOf<String?>(null) }
+    var readingDocument by remember { mutableStateOf(false) }
     var passphrase by remember { mutableStateOf("") }
     var decryptedPayload by remember { mutableStateOf<String?>(null) }
     var previewText by remember { mutableStateOf("") }
     var restoreStatus by remember { mutableStateOf("") }
-    var replaceConfirm by remember { mutableStateOf("") }
     var isDecrypting by remember { mutableStateOf(false) }
     var showRestore by remember { mutableStateOf(false) }
     var legacyHintAvailable by remember { mutableStateOf(false) }
+    val pickEncryptedDocument = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            readingDocument = true
+            selectedDocument = null
+            selectedEncrypted = null
+            decryptedPayload = null
+            previewText = ""
+            passphrase = ""
+            restoreStatus = ""
+            try {
+                selectedDocument = withContext(Dispatchers.IO) {
+                    requireNotNull(context.contentResolver.openInputStream(uri)) { "Document could not be opened." }
+                        .use { readEncryptedBackupDocument(it) }
+                }
+                step = 2
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) { restoreStatus = "Could not open encrypted snapshot: ${error.message}" }
+            finally { readingDocument = false }
+        }
+    }
     LaunchedEffect(Unit) {
         legacyHintAvailable = !settingsRepository.getString("backup_passphrase_hint").isNullOrBlank()
         backupHealth = settingsRepository.getString("last_backup_health").orEmpty().ifBlank { "unknown" }
@@ -82,32 +109,44 @@ fun RestoreDataScreen(
         }
     }
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(c.bg).statusBarsPadding().padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 16.dp, bottom = 80.dp),
-        verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(12.dp),
+        modifier = Modifier.fillMaxSize().background(c.bg).settingsToolInsets(),
+        contentPadding = settingsPagePadding,
+        verticalArrangement = com.ironlog.app.ui.theme.appCardSpacedBy(settingsPageSectionGap),
     ) {
-        item { ScreenHeader(title = "RESTORE DATA", onBack = onBack) }
+        item { ScreenHeader(title = "Restore data", onBack = onBack) }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = c.card), border = androidx.compose.foundation.BorderStroke(1.dp, c.cardBorder)) {
-                Column(Modifier.fillMaxWidth().appPadding(12.dp), verticalArrangement = appSpacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding), verticalArrangement = appSpacedBy(8.dp)) {
                     Text("Encrypted Restore Wizard", color = c.text, fontSize = IronLogType.section.fontSize.sp)
-                    Text("Step $step / 4", color = c.accent, fontSize = IronLogType.meta.fontSize.sp)
+                    Text("Step $step / 3", color = c.accent, fontSize = IronLogType.meta.fontSize.sp)
                     when (step) {
                         1 -> {
-                            Text("Select encrypted snapshot file", color = c.subtext)
+                            Text("Choose an encrypted snapshot from your device or cloud storage, or select a local copy below. Nothing is restored until you review and confirm.", color = c.subtext)
+                            Button(enabled = !readingDocument, onClick = {
+                                pickEncryptedDocument.launch(arrayOf("application/json", "text/plain", "application/octet-stream", "*/*"))
+                            }) { Text(if (readingDocument) "Reading document…" else "Choose encrypted snapshot file", textAlign = TextAlign.Center) }
                             if (encryptedBackups.isEmpty()) {
                                 Text("No encrypted snapshots found.", color = c.muted)
                             } else {
                                 encryptedBackups.forEach { file ->
                                     AssistChip(
-                                        onClick = { selectedEncrypted = file },
-                                        label = { Text(file.name, color = if (selectedEncrypted?.absolutePath == file.absolutePath) c.accent else c.text) },
+                                        enabled = !readingDocument,
+                                        onClick = {
+                                            selectedEncrypted = file
+                                            selectedDocument = null
+                                            decryptedPayload = null
+                                            previewText = ""
+                                            restoreStatus = ""
+                                            passphrase = ""
+                                        },
+                                        label = { Text(file.name, color = if (selectedEncrypted?.absolutePath == file.absolutePath) c.accent else c.text, textAlign = TextAlign.Center) },
                                     )
                                 }
                             }
-                            Button(onClick = { if (selectedEncrypted != null) step = 2 }) { Text("Next: Decrypt") }
+                            Button(enabled = selectedEncrypted != null && !readingDocument, onClick = { step = 2 }) { Text("Next: Decrypt", textAlign = TextAlign.Center) }
                         }
                         2 -> {
+                            Text(selectedEncrypted?.name ?: "Selected encrypted document", color = c.subtext)
                             OutlinedTextField(
                                 value = passphrase,
                                 onValueChange = { passphrase = it },
@@ -122,65 +161,57 @@ fun RestoreDataScreen(
                                 enabled = !isDecrypting && passphrase.length >= 8,
                                 onClick = {
                                     val file = selectedEncrypted
-                                    if (file != null && passphrase.length >= 8 && !isDecrypting) {
+                                    val document = selectedDocument
+                                    if ((file != null || document != null) && passphrase.length >= 8 && !isDecrypting) {
                                         val enteredPhrase = passphrase
                                         isDecrypting = true
                                         scope.launch {
-                                            runCatching {
-                                                val raw = withContext(Dispatchers.IO) { file.readText() }
-                                                val payload = withContext(Dispatchers.Default) { com.ironlog.app.data.repository.EncryptedBackupCodec.decrypt(raw, enteredPhrase) }
-                                                val preview = importExportRepository.previewImportPayload(payload)
-                                                require(preview.valid) { preview.reason ?: "Invalid backup" }
-                                                Triple(payload, "Preview: workouts=${preview.workouts}, plans=${preview.plans}, sets=${preview.sets}, body=${preview.bodyMeasurements}, warnings=${preview.warnings.size}", null as String?)
-                                            }.fold(
-                                                onSuccess = { (payload, preview, _) ->
-                                                    decryptedPayload = payload
-                                                    previewText = preview
-                                                    restoreStatus = ""
-                                                    passphrase = ""
-                                                    step = 3
-                                                },
-                                                onFailure = {
-                                                    restoreStatus = "Decrypt failed: ${it.message}"
-                                                },
-                                            )
-                                            isDecrypting = false
+                                            try {
+                                                val raw = document ?: withContext(Dispatchers.IO) {
+                                                    requireNotNull(file).inputStream().use { readEncryptedBackupDocument(it) }
+                                                }
+                                                val (payload, preview) = withContext(Dispatchers.Default) {
+                                                    val payload = com.ironlog.app.data.repository.EncryptedBackupCodec.decrypt(raw, enteredPhrase)
+                                                    val preview = importExportRepository.previewImportPayload(payload)
+                                                    require(preview.valid) { preview.reason ?: "Invalid backup" }
+                                                    payload to preview
+                                                }
+                                                decryptedPayload = payload
+                                                previewText = "Preview: ${preview.workouts} workouts · ${preview.plans} plans · ${preview.sets} sets · ${preview.bodyMeasurements} measurements\n${preview.warnings.joinToString("\n")}"
+                                                restoreStatus = ""
+                                                passphrase = ""
+                                                step = 3
+                                            } catch (cancelled: CancellationException) { throw cancelled }
+                                            catch (error: Exception) { restoreStatus = "Decrypt failed: ${error.message}" }
+                                            finally { isDecrypting = false }
                                         }
                                     }
                                 },
-                            ) { Text(if (isDecrypting) "Decrypting…" else "Decrypt & Preview") }
-                            if (legacyHintAvailable && restoreStatus.startsWith("Decrypt failed")) {
+                            ) { Text(if (isDecrypting) "Decrypting…" else "Decrypt & Preview", textAlign = TextAlign.Center) }
+                            if (selectedEncrypted != null && legacyHintAvailable && restoreStatus.startsWith("Decrypt failed")) {
                                 Text("Older versions could encrypt with the saved masked hint by mistake. For an old local snapshot only, you can explicitly load that legacy value and try again. Re-export under a new passphrase after recovery.", color = c.subtext)
                                 androidx.compose.material3.TextButton(enabled = !isDecrypting, onClick = {
                                     scope.launch { passphrase = settingsRepository.getString("backup_passphrase_hint").orEmpty() }
-                                }) { Text("Use saved legacy hint for recovery") }
+                                }) { Text("Use saved legacy hint for recovery", textAlign = TextAlign.Center) }
                             }
                         }
-                        3 -> {
+                        else -> {
                             Text(previewText, color = c.subtext)
                             Button(
                                 onClick = { showRestore = true },
                                 enabled = decryptedPayload != null,
-                            ) { Text("Review Merge / Replace") }
-                        }
-                        else -> {
-                            Button(onClick = {
-                                val payload = decryptedPayload
-                                if (payload != null) {
-                                    scope.launch(Dispatchers.IO) {
-                                        showRestore = true
-                                    }
-                                }
-                            }) { Text("Run Restore Now") }
-                            Button(onClick = {
-                                step = 1
-                                selectedEncrypted = null
-                                passphrase = ""
-                                decryptedPayload = null
-                                replaceConfirm = ""
-                            }) { Text("Reset Wizard") }
+                            ) { Text("Review Merge / Replace", textAlign = TextAlign.Center) }
                         }
                     }
+                    if (step > 1) androidx.compose.material3.TextButton(enabled = !isDecrypting, onClick = {
+                        step = 1
+                        selectedEncrypted = null
+                        selectedDocument = null
+                        passphrase = ""
+                        decryptedPayload = null
+                        previewText = ""
+                        restoreStatus = ""
+                    }) { Text("Choose another snapshot", textAlign = TextAlign.Center) }
                     if (restoreStatus.isNotBlank()) {
                         Text(restoreStatus, color = c.accent, fontSize = IronLogType.meta.fontSize.sp)
                     }
@@ -189,24 +220,23 @@ fun RestoreDataScreen(
         }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = c.card), border = androidx.compose.foundation.BorderStroke(1.dp, c.cardBorder)) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = appSpacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding), verticalArrangement = appSpacedBy(8.dp)) {
                     Text("Restore from local backup or import normalized files.", color = c.subtext)
                     Text("Backup health: $backupHealth", color = c.accent, fontSize = IronLogType.meta.fontSize.sp)
-                    Button(onClick = onOpenBackupCenter) { Text("Restore from Backup Center") }
-                    Button(onClick = onOpenImportCenter) { Text("Open Import Center") }
+                    Button(onClick = onOpenBackupCenter) { Text("Restore from Backup Center", textAlign = TextAlign.Center) }
+                    Button(onClick = onOpenImportCenter) { Text("Open Import Center", textAlign = TextAlign.Center) }
                 }
             }
         }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = c.card), border = androidx.compose.foundation.BorderStroke(1.dp, c.cardBorder)) {
-                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = appSpacedBy(8.dp)) {
+                Column(Modifier.fillMaxWidth().appPadding(settingsCardPadding), verticalArrangement = appSpacedBy(8.dp)) {
                     Text("Direct Source Import", color = c.text, fontSize = IronLogType.section.fontSize.sp)
-                    AssistChip(onClick = { selectedSource = "strong_csv" }, label = { Text("Strong CSV", color = if (selectedSource == "strong_csv") c.accent else c.text) })
-                    AssistChip(onClick = { selectedSource = "hevy_csv" }, label = { Text("Hevy CSV", color = if (selectedSource == "hevy_csv") c.accent else c.text) })
-                    AssistChip(onClick = { selectedSource = "openweight_json" }, label = { Text("OpenWeight JSON", color = if (selectedSource == "openweight_json") c.accent else c.text) })
-                    AssistChip(onClick = { selectedSource = "ironlog_json" }, label = { Text("Ironlog Backup JSON", color = if (selectedSource == "ironlog_json") c.accent else c.text) })
-                    Button(onClick = { onOpenDataPortability(selectedSource) }) { Text("Open Validated Import Preview") }
-                    Text("Path: Restore Data -> Data Portability ($selectedSource)", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                    AssistChip(onClick = { selectedSource = "strong_csv" }, label = { Text("Strong CSV", color = if (selectedSource == "strong_csv") c.accent else c.text, textAlign = TextAlign.Center) })
+                    AssistChip(onClick = { selectedSource = "hevy_csv" }, label = { Text("Hevy CSV", color = if (selectedSource == "hevy_csv") c.accent else c.text, textAlign = TextAlign.Center) })
+                    AssistChip(onClick = { selectedSource = "openweight_json" }, label = { Text("OpenWeight JSON", color = if (selectedSource == "openweight_json") c.accent else c.text, textAlign = TextAlign.Center) })
+                    AssistChip(onClick = { selectedSource = "ironlog_json" }, label = { Text("Ironlog Backup JSON", color = if (selectedSource == "ironlog_json") c.accent else c.text, textAlign = TextAlign.Center) })
+                    Button(onClick = { onOpenDataPortability(selectedSource) }) { Text("Open Validated Import Preview", textAlign = TextAlign.Center) }
                 }
             }
         }
@@ -215,9 +245,12 @@ fun RestoreDataScreen(
         BackupRestoreDialog(decryptedPayload!!, importExportRepository, onDismiss = { showRestore = false }) { result ->
             showRestore = false
             decryptedPayload = null
+            selectedDocument = null
+            selectedEncrypted = null
             passphrase = ""
             step = 1
             restoreStatus = "Restored ${result.workouts} workouts." + if (result.recoverySnapshot != null) " Recovery snapshot saved in Backup Center." else ""
+            onRestoreComplete()
         }
     }
 }

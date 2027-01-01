@@ -33,7 +33,7 @@ class SharedPreferencesAppearanceBackupStore private constructor(
             values[AppearancePreferenceKeys.FONT_ID],
             values[AppearancePreferenceKeys.TYPOGRAPHY_PRESET_ID],
         )
-        val global = SpacingSettings.normalize(values[AppearancePreferenceKeys.GLOBAL_SPACING])
+        val global = SpacingSettings.normalize(values[AppearancePreferenceKeys.GLOBAL_SPACING] ?: SpacingSettings.FIRST_INSTALL)
         AppearanceBackupSnapshot(
             fontId = typography.fontId,
             typographyPresetId = typography.preset.id,

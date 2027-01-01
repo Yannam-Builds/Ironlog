@@ -2,6 +2,7 @@ package com.ironlog.app.domain.intelligence
 
 import com.ironlog.app.ui.model.HistoryEntry
 import com.ironlog.app.ui.model.HistoryExercise
+import kotlin.math.roundToInt
 
 // ── Fine-grained muscle list (26 muscles) ────────────────────────────────────
 
@@ -81,12 +82,12 @@ private val FAMILY_TEMPLATES = mapOf(
     "incline_press"      to mapOf("upperChest" to 0.36, "midChest" to 0.18, "frontDelts" to 0.20, "tricepsLong" to 0.08, "tricepsLateral" to 0.10, "tricepsMedial" to 0.08),
     "decline_press"      to mapOf("lowerChest" to 0.38, "midChest" to 0.20, "tricepsLong" to 0.08, "tricepsLateral" to 0.16, "tricepsMedial" to 0.10, "frontDelts" to 0.08),
     "horizontal_press"   to mapOf("midChest" to 0.38, "upperChest" to 0.16, "frontDelts" to 0.16, "tricepsLong" to 0.08, "tricepsLateral" to 0.14, "tricepsMedial" to 0.08),
-    "chest_fly"          to mapOf("midChest" to 0.46, "upperChest" to 0.22, "lowerChest" to 0.14, "frontDelts" to 0.10, "bicepsLong" to 0.08),
+    "chest_fly"          to mapOf("midChest" to 0.46, "upperChest" to 0.22, "lowerChest" to 0.14, "frontDelts" to 0.10),
     "vertical_press"     to mapOf("frontDelts" to 0.34, "sideDelts" to 0.22, "tricepsLong" to 0.16, "tricepsLateral" to 0.14, "tricepsMedial" to 0.08, "upperChest" to 0.06),
     "vertical_pull"      to mapOf("lats" to 0.42, "upperBack" to 0.16, "bicepsLong" to 0.12, "bicepsShort" to 0.12, "brachialis" to 0.08, "forearms" to 0.10),
     "horizontal_pull"    to mapOf("upperBack" to 0.30, "lats" to 0.26, "rearDelts" to 0.12, "traps" to 0.10, "bicepsLong" to 0.08, "bicepsShort" to 0.08, "brachialis" to 0.06),
     "shrug"              to mapOf("traps" to 0.56, "upperBack" to 0.22, "forearms" to 0.08, "spinalErectors" to 0.14),
-    "rear_delt"          to mapOf("rearDelts" to 0.46, "upperBack" to 0.22, "traps" to 0.12, "sideDelts" to 0.12, "bicepsShort" to 0.08),
+    "rear_delt"          to mapOf("rearDelts" to 0.46, "upperBack" to 0.22, "traps" to 0.12, "sideDelts" to 0.12),
     "lateral_raise"      to mapOf("sideDelts" to 0.58, "frontDelts" to 0.14, "rearDelts" to 0.12, "traps" to 0.16),
     "front_raise"        to mapOf("frontDelts" to 0.62, "upperChest" to 0.16, "sideDelts" to 0.12, "traps" to 0.10),
     "biceps_curl"        to mapOf("bicepsLong" to 0.24, "bicepsShort" to 0.28, "brachialis" to 0.22, "forearms" to 0.26),
@@ -96,9 +97,9 @@ private val FAMILY_TEMPLATES = mapOf(
     "squat"              to mapOf("quads" to 0.36, "glutes" to 0.20, "adductors" to 0.12, "spinalErectors" to 0.10, "hamstrings" to 0.12, "calves" to 0.10),
     "lunge"              to mapOf("quads" to 0.28, "glutes" to 0.24, "hamstrings" to 0.14, "adductors" to 0.14, "calves" to 0.08, "abductors" to 0.12),
     "hinge"              to mapOf("hamstrings" to 0.28, "glutes" to 0.26, "spinalErectors" to 0.20, "adductors" to 0.10, "upperBack" to 0.08, "forearms" to 0.08),
-    "leg_extension"      to mapOf("quads" to 0.78, "adductors" to 0.12, "calves" to 0.10),
+    "leg_extension"      to mapOf("quads" to 1.0),
     "leg_curl"           to mapOf("hamstrings" to 0.66, "glutes" to 0.12, "calves" to 0.08, "adductors" to 0.14),
-    "calf_raise"         to mapOf("calves" to 0.84, "hamstrings" to 0.08, "quads" to 0.08),
+    "calf_raise"         to mapOf("calves" to 0.84, "hamstrings" to 0.08),
     "core_crunch"        to mapOf("upperAbs" to 0.44, "lowerAbs" to 0.24, "obliques" to 0.32),
     "leg_raise"          to mapOf("lowerAbs" to 0.40, "upperAbs" to 0.24, "obliques" to 0.36),
     "plank"              to mapOf("upperAbs" to 0.26, "lowerAbs" to 0.22, "obliques" to 0.18, "spinalErectors" to 0.16, "glutes" to 0.10, "frontDelts" to 0.08),
@@ -116,8 +117,8 @@ private val LIBRARY_GROUP_MAP = mapOf(
     "lat"                to mapOf("lats" to 0.76, "upperBack" to 0.16, "bicepsShort" to 0.08),
     "traps"              to mapOf("traps" to 0.74, "upperBack" to 0.18, "rearDelts" to 0.08),
     "trap"               to mapOf("traps" to 0.74, "upperBack" to 0.18, "rearDelts" to 0.08),
-    "quadriceps"         to mapOf("quads" to 0.78, "adductors" to 0.12, "calves" to 0.10),
-    "quads"              to mapOf("quads" to 0.78, "adductors" to 0.12, "calves" to 0.10),
+    "quadriceps"         to mapOf("quads" to 1.0),
+    "quads"              to mapOf("quads" to 1.0),
     "hamstrings"         to mapOf("hamstrings" to 0.68, "glutes" to 0.18, "adductors" to 0.14),
     "glutes"             to mapOf("glutes" to 0.62, "hamstrings" to 0.18, "abductors" to 0.20),
     "calves"             to mapOf("calves" to 0.90, "hamstrings" to 0.10),
@@ -157,9 +158,9 @@ private val ANCHOR_OVERRIDES = mapOf(
     "latpulldown"               to mapOf("lats" to 0.46, "upperBack" to 0.16, "bicepsLong" to 0.12, "bicepsShort" to 0.10, "brachialis" to 0.08, "forearms" to 0.08),
     "pullup"                    to mapOf("lats" to 0.42, "upperBack" to 0.18, "bicepsLong" to 0.12, "bicepsShort" to 0.12, "brachialis" to 0.08, "forearms" to 0.08),
     "legpress"                  to mapOf("quads" to 0.42, "glutes" to 0.20, "adductors" to 0.14, "hamstrings" to 0.12, "calves" to 0.12),
-    "legextension"              to mapOf("quads" to 0.82, "adductors" to 0.10, "calves" to 0.08),
+    "legextension"              to mapOf("quads" to 1.0),
     "legcurlmachine"            to mapOf("hamstrings" to 0.72, "glutes" to 0.10, "calves" to 0.08, "adductors" to 0.10),
-    "standingcalfraise"         to mapOf("calves" to 0.88, "hamstrings" to 0.06, "quads" to 0.06),
+    "standingcalfraise"         to mapOf("calves" to 0.88, "hamstrings" to 0.06),
     "seatedcalfraise"           to mapOf("calves" to 0.90, "hamstrings" to 0.10),
 )
 
@@ -168,6 +169,12 @@ private val ANCHOR_OVERRIDES = mapOf(
 private data class FamilyRule(val id: String, val score: Int, val patterns: List<Regex>)
 
 private val FAMILY_RULES = listOf(
+    // Specific variants must outrank their generic press/row/squat/fly substrings.
+    FamilyRule("lunge",            11, listOf("split squat").map(::Regex)),
+    FamilyRule("lateral_raise",    11, listOf("upright row").map(::Regex)),
+    FamilyRule("triceps_overhead", 11, listOf("\\bjm press\\b", "tate press", "french press").map(::Regex)),
+    FamilyRule("plank",            11, listOf("pallof press").map(::Regex)),
+    FamilyRule("hinge",            11, listOf("back extension", "hyperextension", "hip extension").map(::Regex)),
     FamilyRule("incline_press",    10, listOf("incline.*press", "incline.*bench", "incline.*push").map(::Regex)),
     FamilyRule("decline_press",    10, listOf("decline.*press", "decline.*bench", "dip").map(::Regex)),
     FamilyRule("chest_fly",         9, listOf("fly", "crossover", "pec deck").map(::Regex)),
@@ -176,7 +183,7 @@ private val FAMILY_RULES = listOf(
     FamilyRule("vertical_pull",     9, listOf("pull.?up", "chin.?up", "pulldown", "lat pull").map(::Regex)),
     FamilyRule("horizontal_pull",   9, listOf("\\brow\\b", "meadows", "seal row", "pullover").map(::Regex)),
     FamilyRule("shrug",             8, listOf("shrug").map(::Regex)),
-    FamilyRule("rear_delt",         8, listOf("rear delt", "reverse pec", "reverse fly", "face pull").map(::Regex)),
+    FamilyRule("rear_delt",        11, listOf("rear delt", "reverse pec", "reverse fly", "face pull").map(::Regex)),
     FamilyRule("lateral_raise",     8, listOf("lateral raise", "side raise").map(::Regex)),
     FamilyRule("front_raise",       7, listOf("front raise").map(::Regex)),
     FamilyRule("hammer_curl",       9, listOf("hammer curl", "rope hammer").map(::Regex)),
@@ -281,7 +288,7 @@ fun foldGranularToRadar(granular: Map<String, Float>, axes: List<String>): Map<S
         val bucket = FINE_MUSCLE_TO_RADAR[muscle] ?: return@forEach
         if (bucket in out) out[bucket] = (out[bucket] ?: 0f) + sets
     }
-    return out.mapValues { it.value.toInt() }
+    return out.mapValues { it.value.roundToInt() }
 }
 
 // ── Core engine functions ─────────────────────────────────────────────────────

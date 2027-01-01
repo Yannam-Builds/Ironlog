@@ -51,8 +51,8 @@ class SettingsAccessibilityContractTest {
     }
 
     @Test
-    fun `Monet preview is honest about browser independent fallback palette`() {
-        assertTrue(settings.contains("Monet (Fallback)"))
-        assertFalse(settings.contains("Monet (Dynamic)"))
+    fun `wallpaper swatch discloses that its preview shows the fallback color`() {
+        val picker = File("src/main/java/com/ironlog/app/ui/screens/settings/AppearanceThemePicker.kt").readText()
+        assertTrue(picker.contains("The swatch shows the fallback color."))
     }
 }

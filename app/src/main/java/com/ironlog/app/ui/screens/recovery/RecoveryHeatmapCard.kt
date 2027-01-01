@@ -1,50 +1,75 @@
 ﻿package com.ironlog.app.ui.screens.recovery
 
-import com.ironlog.app.ui.screens.body.BodyHalfCanvas
-import com.ironlog.app.ui.screens.body.BodyMapDataset
-import com.ironlog.app.ui.screens.body.ViewBox
-import com.ironlog.app.ui.screens.body.BodyPathPiece
-import com.ironlog.app.ui.screens.body.loadBodyMapDataset
-import com.ironlog.app.ui.screens.body.buildDisplayReadiness
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
-import com.ironlog.app.ui.theme.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ironlog.app.domain.intelligence.ManualRecoveryInput
 import com.ironlog.app.domain.intelligence.RecoveryReadinessEngine
+import com.ironlog.app.domain.intelligence.RecoveryReadinessPolicy
 import com.ironlog.app.ui.context.useTheme
+import com.ironlog.app.ui.screens.body.ATLAS_VIEWBOX
+import com.ironlog.app.ui.screens.body.BodyHalfCanvas
+import com.ironlog.app.ui.screens.body.BodyPathPiece
+import com.ironlog.app.ui.screens.body.atlasColor
+import com.ironlog.app.ui.screens.body.buildDisplayReadiness
 import com.ironlog.app.ui.theme.IronLogType
+import com.ironlog.app.ui.theme.Text
+
+/** Session display preference shared by Home and the expanded map. Never written to training data. */
+internal class AtlasLayerState : ViewModel() {
+    val heat = mutableStateOf(false)
+}
+
+@Composable
+internal fun atlasHeatState(): androidx.compose.runtime.MutableState<Boolean> {
+    val owner = LocalActivity.current as? ViewModelStoreOwner ?: LocalViewModelStoreOwner.current
+    if (owner == null) return remember { mutableStateOf(false) }
+    return viewModel<AtlasLayerState>(viewModelStoreOwner = owner).heat
+}
 
 private val LEGEND = listOf(
-    "< 72%"   to "danger",
-    "72–90%"  to "warning",
-    "> 90%"   to "success",
-    "Unknown" to "faint",
+    "< 65%"   to "danger",
+    "65–84%"  to "warning",
+    "≥ 85%"   to "success",
+    "No data" to "faint",
 )
 
 /**
@@ -57,6 +82,7 @@ private val LEGEND = listOf(
 @Composable
 fun RecoveryHeatmapCard(
     groupReadiness: Map<String, Double>,
+    bodyReadiness: Map<String, Double> = emptyMap(),
     manualRecoveryInput: ManualRecoveryInput? = null,
     onTapExpand: () -> Unit,
     onOpenVolumeAnalytics: () -> Unit,
@@ -65,20 +91,14 @@ fun RecoveryHeatmapCard(
 ) {
     val c = useTheme()
     val context = LocalContext.current
+    var heat by atlasHeatState()
     val bodyMapDataset = com.ironlog.app.ui.screens.body.rememberBodyMapDataset(context)
-    val displayReadiness = remember(groupReadiness) { buildDisplayReadiness(groupReadiness) }
+    val displayReadiness = if (heat) remember(bodyReadiness) { buildDisplayReadiness(bodyReadiness) } else emptyMap()
     val recoveryScore = remember(groupReadiness, manualRecoveryInput, nowEpochMs) {
         RecoveryReadinessEngine.score(groupReadiness, manualRecoveryInput, nowEpochMs)
     }
 
-    // Fallback viewBox dimensions (actual values from the asset)
-    val frontVb = bodyMapDataset?.front?.viewBox ?: ViewBox(-20f, 95f, 740f, 1300f)
-    val backVb  = bodyMapDataset?.back?.viewBox  ?: ViewBox(740f, 95f, 680f, 1320f)
-    val frontAlignVb = bodyMapDataset?.front?.alignmentBox ?: frontVb
-    val backAlignVb = bodyMapDataset?.back?.alignmentBox ?: backVb
-    val fitWidth = maxOf(frontAlignVb.width, backAlignVb.width)
-    val fitHeight = maxOf(frontAlignVb.height, backAlignVb.height)
-    val sharedAspect = fitWidth / fitHeight
+    val sharedAspect = ATLAS_VIEWBOX.width / ATLAS_VIEWBOX.height
     val cardMapHeight = 280.dp
 
     Card(
@@ -101,14 +121,14 @@ fun RecoveryHeatmapCard(
                 verticalAlignment     = Alignment.CenterVertically,
             ) {
                 Text(
-                    "MUSCLE RECOVERY",
+                    "Muscle recovery",
                     color       = c.muted,
                     fontSize = IronLogType.micro.fontSize.sp,
                     fontWeight  = FontWeight.Bold,
-                    letterSpacing = 3.sp,
+                    letterSpacing = 0.sp,
                 )
                 Text(
-                    "TAP TO EXPAND  →",
+                    "Expand  ↗",
                     color     = c.muted,
                     fontSize = IronLogType.micro.fontSize.sp,
                     letterSpacing = 0.5.sp,
@@ -121,12 +141,12 @@ fun RecoveryHeatmapCard(
                     recoveryScore.scoreOrNull?.toString() ?: "—",
                     color = when {
                         !recoveryScore.hasEvidence -> c.muted
-                        recoveryScore.score >= 85 -> c.success
-                        recoveryScore.score >= 60 -> c.warning
+                        recoveryScore.score >= RecoveryReadinessPolicy.READY -> c.success
+                        recoveryScore.score >= RecoveryReadinessPolicy.RECOVERING -> c.warning
                         else -> c.danger
                     },
                     fontSize = IronLogType.display.fontSize.sp,
-                    fontWeight = FontWeight.Black,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     if (painFlags.isNotEmpty()) "Pain flagged · review recovery" else recoveryScore.state.replaceFirstChar { it.titlecase() },
@@ -137,8 +157,9 @@ fun RecoveryHeatmapCard(
             }
             Spacer(Modifier.height(8.dp))
 
-            // Maps + legend row
+            // Keep each label centred on its figure. Cap the space between figures on wide screens.
             Row(
+                modifier = Modifier.widthIn(max = cardMapHeight * 1.06f).align(Alignment.CenterHorizontally),
                 verticalAlignment     = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -147,15 +168,13 @@ fun RecoveryHeatmapCard(
                     Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("FRONT", color = c.muted, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
+                    Text("Front", color = c.muted, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.sp)
                     Spacer(Modifier.height(2.dp))
                     BodyMapFixedSlot(
                         pieces = bodyMapDataset?.front?.pieces.orEmpty(),
-                        alignmentBox = frontAlignVb,
                         readiness = displayReadiness,
                         painFlags = painFlags,
-                        fitWidth = fitWidth,
-                        fitHeight = fitHeight,
+                        heat = heat,
                         aspect = sharedAspect,
                         modifier = Modifier.fillMaxWidth().height(cardMapHeight),
                     )
@@ -165,22 +184,26 @@ fun RecoveryHeatmapCard(
                     Modifier.weight(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("BACK", color = c.muted, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.6.sp)
+                    Text("Back", color = c.muted, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.sp)
                     Spacer(Modifier.height(2.dp))
                     BodyMapFixedSlot(
                         pieces = bodyMapDataset?.back?.pieces.orEmpty(),
-                        alignmentBox = backAlignVb,
                         readiness = displayReadiness,
                         painFlags = painFlags,
-                        fitWidth = fitWidth,
-                        fitHeight = fitHeight,
+                        heat = heat,
                         aspect = sharedAspect,
                         modifier = Modifier.fillMaxWidth().height(cardMapHeight),
                     )
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            RecoveryLegendFlow()
+        }
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            AtlasLayerControl(heat) { heat = it }
+            if (heat) {
+                Spacer(Modifier.height(8.dp))
+                RecoveryLegendFlow()
+            }
         }
 
         // ── Analytics button — styled like RN (accent border + tinted bg) ─────
@@ -194,11 +217,11 @@ fun RecoveryHeatmapCard(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                "OPEN VOLUME ANALYTICS",
+                "Open volume analytics",
                 color         = c.accent,
                 fontSize = IronLogType.eyebrow.fontSize.sp,
                 fontWeight    = FontWeight.ExtraBold,
-                letterSpacing = 1.3.sp,
+                letterSpacing = 0.sp,
             )
         }
     }
@@ -207,28 +230,22 @@ fun RecoveryHeatmapCard(
 @Composable
 private fun BodyMapFixedSlot(
     pieces: List<BodyPathPiece>,
-    alignmentBox: ViewBox,
     readiness: Map<String, Double>,
-    fitWidth: Float,
-    fitHeight: Float,
     aspect: Float,
+    heat: Boolean,
     modifier: Modifier = Modifier,
     painFlags: Set<String> = emptySet(),
 ) {
-    BoxWithConstraints(
-        modifier = modifier,
-        contentAlignment = Alignment.TopCenter,
-    ) {
-        val canvasH = minOf(maxHeight, maxWidth / aspect)
-        val canvasW = canvasH * aspect
+    Box(modifier, contentAlignment = Alignment.TopCenter) {
         BodyHalfCanvas(
             pieces = pieces,
-            viewBox = alignmentBox,
+            heat = heat,
+            viewBox = ATLAS_VIEWBOX,
             readiness = readiness,
             painFlags = painFlags,
-            modifier = Modifier.size(canvasW, canvasH),
-            fitWidth = fitWidth,
-            fitHeight = fitHeight,
+            modifier = Modifier.aspectRatio(aspect, matchHeightConstraintsFirst = true),
+            verticalAnchor = com.ironlog.app.ui.screens.body.VerticalAnchor.CENTER,
+            cacheRaster = !heat && painFlags.isEmpty(),
         )
     }
 }
@@ -247,7 +264,7 @@ private fun RecoveryLegendFlow() {
                 "danger" -> c.danger
                 "warning" -> c.warning
                 "success" -> c.success
-                else -> c.faint
+                else -> c.atlasColor(null, false, true)
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -270,3 +287,21 @@ private fun RecoveryLegendFlow() {
     }
 }
 
+/** The ink layer is an illustration. The threshold legend belongs only to the recovery layer. */
+@Composable
+internal fun AtlasLayerControl(heat: Boolean, change: (Boolean) -> Unit) {
+    val c = useTheme()
+    Row(Modifier.selectableGroup().clip(CircleShape).background(c.surface),
+        verticalAlignment = Alignment.CenterVertically) {
+        for (mode in listOf(false, true)) {
+            val active = mode == heat
+            Box(Modifier.clip(CircleShape).heightIn(min = 48.dp)
+                .selectable(active, role = Role.Tab) { change(mode) }
+                .padding(3.dp).clip(CircleShape).background(if (active) c.accentSoft else c.surface)
+                .padding(horizontal = 14.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
+                Text(if (mode) "Recovery" else "Anatomy", color = if (active) c.accent else c.subtext,
+                    fontWeight = FontWeight.SemiBold, fontSize = IronLogType.meta.fontSize.sp)
+            }
+        }
+    }
+}

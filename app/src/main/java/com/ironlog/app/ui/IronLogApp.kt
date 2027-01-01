@@ -92,6 +92,7 @@ class IronLogAppViewModel(application: Application) : AndroidViewModel(applicati
                 DebugFixtureBootstrap.importIfPristine(getApplication())
                 exerciseRepository.seedExercisesIfNeeded()
                 exerciseRepository.backfillExerciseMusclesIfNeeded()
+                exerciseRepository.applyBundledCatalogUpdates()
                 val settingsRepository = SettingsRepository()
                 val raw = settingsRepository.getString("ironlog_settings")
                 val json = runCatching { org.json.JSONObject(raw ?: "{}") }.getOrDefault(org.json.JSONObject())
@@ -135,6 +136,7 @@ fun IronLogApp(viewModel: IronLogAppViewModel = viewModel()) {
 
     ThemeProvider(themeName = activeTheme) {
         val colors = useTheme()
+        com.ironlog.app.ui.theme.SynchronizeSystemBarAppearance(colors.bg)
         MaterialTheme(
             colorScheme = colors.toMaterialColorScheme(),
             typography = typography,
@@ -225,7 +227,7 @@ private fun StartupErrorScreen(error: Throwable, onRetry: () -> Unit) {
             modifier = Modifier.padding(vertical = 24.dp),
         )
         Button(onClick = onRetry, colors = ButtonDefaults.buttonColors(containerColor = c.accent)) {
-            Text("TRY AGAIN", color = c.textOnAccent, fontWeight = FontWeight.ExtraBold)
+            Text("Try again", color = c.textOnAccent, fontWeight = FontWeight.ExtraBold)
         }
     }
 }

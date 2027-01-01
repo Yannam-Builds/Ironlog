@@ -1,4 +1,4 @@
-﻿package com.ironlog.app.ui.screens.stats
+package com.ironlog.app.ui.screens.stats
 
 import com.ironlog.app.ui.theme.appGapDp
 import com.ironlog.app.ui.theme.appPadding
@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -33,13 +36,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.MonitorWeight
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.TextButton
 import com.ironlog.app.ui.theme.Text
@@ -55,13 +61,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ironlog.app.data.objectbox.ObjectBox
@@ -91,6 +98,7 @@ import kotlinx.coroutines.withContext
 import com.ironlog.app.ui.screens.home.getStreak
 import timber.log.Timber
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StatsScreen(
     vm: StatsViewModel = viewModel(),
@@ -130,13 +138,13 @@ fun StatsScreen(
     }
     val credentialRevision by CloudAiKeyStore.revision.collectAsStateWithLifecycle()
     val cloudApiKey = remember(credentialRevision, cloudSettings.cloudAiProviderPreset, cloudSettings.intelligenceMode, cloudSettings.cloudAiBaseUrl, cloudSettings.cloudAiModelName) {
-        CloudAiKeyStore.load(context, cloudSettings.cloudAiProviderPreset)
+        CloudAiKeyStore.load(context, cloudSettings.cloudAiProviderPreset, cloudSettings.cloudAiBaseUrl)
     }
     val cloudConfigured = cloudApiKey.isNotBlank()
         && cloudSettings.cloudAiBaseUrl.isNotBlank()
         && cloudSettings.cloudAiModelName.isNotBlank()
     val cloudEnabled = cloudSettings.intelligenceMode == "cloud_ai" && cloudConfigured
-    val statsSummary = CloudStatsSummaryHost(
+    val statsSummary = rememberCloudStatsSummary(
         enabled = cloudEnabled,
         requestKey = listOf(cloudSettings.cloudAiProviderPreset, cloudSettings.cloudAiBaseUrl,
             cloudSettings.cloudAiModelName, cloudSettings.cloudAiApiFormat, cloudApiKey,
@@ -163,39 +171,9 @@ fun StatsScreen(
         },
     )
     var chartRange by remember { mutableStateOf("14D") }
-    val rangedChartPoints = remember(state.history, chartRange) {
-        val counts = countSessionsByLocalDate(state.history.map { it.date })
-        val formatter = java.time.format.DateTimeFormatter.ofPattern("dd/MM")
-        when (chartRange) {
-            "30D" -> {
-                val labelIndices = setOf(0, 9, 19, 29)
-                (0 until 30).map { i ->
-                    val day = java.time.LocalDate.now().minusDays((29 - i).toLong())
-                    com.ironlog.app.ui.model.ChartPoint(value = counts[day] ?: 0, label = if (i in labelIndices) day.format(formatter) else "")
-                }
-            }
-            "90D" -> {
-                val labelIndices = setOf(0, 29, 59, 89)
-                (0 until 90).map { i ->
-                    val day = java.time.LocalDate.now().minusDays((89 - i).toLong())
-                    com.ironlog.app.ui.model.ChartPoint(value = counts[day] ?: 0, label = if (i in labelIndices) day.format(formatter) else "")
-                }
-            }
-            "All" -> {
-                if (counts.isEmpty()) emptyList()
-                else {
-                    val earliest = counts.keys.minOrNull() ?: java.time.LocalDate.now()
-                    val totalDays = java.time.temporal.ChronoUnit.DAYS.between(earliest, java.time.LocalDate.now()).toInt() + 1
-                    val step = maxOf(1, totalDays / 30)
-                    (0 until totalDays step step).map { i ->
-                        val day = earliest.plusDays(i.toLong())
-                        val windowCount = (0 until step).sumOf { offset -> counts[earliest.plusDays((i + offset).toLong())] ?: 0 }
-                        com.ironlog.app.ui.model.ChartPoint(value = windowCount, label = if (i == 0 || i >= totalDays - step) day.format(formatter) else "")
-                    }
-                }
-            }
-            else -> state.chartData // "14D" — use pre-built
-        }
+    val chartNowEpochMs by com.ironlog.app.ui.state.rememberPresentationTime()
+    val rangedChartPoints = remember(state.history, chartRange, chartNowEpochMs) {
+        analyticsSessionChart(state.history, chartRange, Instant.ofEpochMilli(chartNowEpochMs))
     }
 
     LazyColumn(
@@ -206,40 +184,34 @@ fun StatsScreen(
         // FIXED: 6 + 22 — PageHeader for tab screen
         item {
             PageHeader(
-                eyebrow = "ANALYTICS",
+                eyebrow = "Analytics",
                 title = "Stats",
-                subtitle = "${state.history.size} sessions · ${gamState.dailyStreakDays}-day streak",
             )
         }
         item {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                horizontalArrangement = appSpacedBy(10.dp),
-            ) {
-                QuickNavButton("CALENDAR", Icons.Outlined.CalendarMonth, Modifier.weight(1f), onOpenCalendar)
-                QuickNavButton("VOLUME", Icons.Outlined.Analytics, Modifier.weight(1f), onOpenVolumeAnalytics)
-                QuickNavButton("BODY", Icons.Outlined.MonitorWeight, Modifier.weight(1f), onOpenBodyTracker)
+            Box(Modifier.fillMaxWidth().appPadding(horizontal = 16.dp)) {
+                com.ironlog.app.ui.screens.cardio.TrainingWeekCard(state.history, state.weightUnit)
             }
         }
         item {
-            Row(
+            StatsActionGroup {
+                StatsActionRow("Calendar", onOpenCalendar, Icons.Outlined.CalendarMonth)
+                StatsActionRow("Volume analytics", onOpenVolumeAnalytics, Icons.Outlined.Analytics, separated = true)
+                StatsActionRow("Body tracker", onOpenBodyTracker, Icons.Outlined.MonitorWeight, separated = true)
+            }
+        }
+        item {
+            FlowRow(
                 horizontalArrangement = appSpacedBy(8.dp),
+                verticalArrangement = appSpacedBy(8.dp),
+                maxItemsInEachRow = if (LocalDensity.current.fontScale >= 1.3f) 2 else 4,
                 modifier = Modifier.fillMaxWidth().appPadding(horizontal = 12.dp),
             ) {
                 StatCard("Sessions", state.history.size.toString(), Modifier.weight(1f))
                 StatCard("Streak", gamState.dailyStreakDays.toString(), Modifier.weight(1f))
                 StatCard("Sets", state.totalSets.toString(), Modifier.weight(1f))
-                StatCard("Avg Min", state.avgDurationMin.toString(), Modifier.weight(1f))
+                StatCard("Avg min", state.avgDurationMin.toString(), Modifier.weight(1f))
             }
-        }
-        item {
-            StatusWindowStatsCard(
-                state = gamState,
-                totalSessions = state.history.size,
-                onOpen = onOpenStatusWindow,
-            )
         }
         // ── Cloud AI stats summary ────────────────────────────────────────
         if (cloudEnabled) {
@@ -253,36 +225,10 @@ fun StatsScreen(
             }
         }
         item {
-            Column(Modifier.fillMaxWidth().appPadding(horizontal = 16.dp, vertical = 4.dp)) {
-                Text("PERFORMANCE STATS", color = c.muted, fontSize = IronLogType.eyebrow.fontSize.sp, fontWeight = FontWeight(IronLogType.eyebrow.fontWeight))
-                Row(horizontalArrangement = appSpacedBy(8.dp), modifier = Modifier.fillMaxWidth().appPadding(top = 10.dp)) {
-                    MiniAction("RECOVERY", Modifier.weight(1f), onOpenRecoveryMap)
-                    CoachMiniAction(Modifier.weight(1f), onOpenTrainingIntelligence)
-                    MiniAction("PROGRESS", Modifier.weight(1f), onOpenProgressPhotos)
-                }
-            }
-        }
-        item {
-            Card(
-                shape = RoundedCornerShape(IronLogRadius.xl.dp),
-                colors = CardDefaults.cardColors(containerColor = c.card),
-                border = androidx.compose.foundation.BorderStroke(1.dp, c.cardBorder),
-                modifier = Modifier.appPadding(horizontal = 16.dp),
-            ) {
-                Column(Modifier.appPadding(16.dp), verticalArrangement = appSpacedBy(12.dp)) {
-                    Text(
-                        "14-DAY FREQUENCY",
-                        color = c.text,
-                        fontWeight = FontWeight(IronLogType.section.fontWeight),
-                        fontSize = IronLogType.section.fontSize.sp,
-                    )
-                    FrequencyBars(
-                        history = state.history,
-                        barColor = c.accent,
-                        trackColor = c.cardBorder,
-                        labelColor = c.muted,
-                    )
-                }
+            StatsActionGroup {
+                StatsActionRow("Recovery map", onOpenRecoveryMap)
+                StatsActionRow("Coach", onOpenTrainingIntelligence, separated = true)
+                StatsActionRow("Progress photos", onOpenProgressPhotos, separated = true)
             }
         }
         item {
@@ -295,33 +241,26 @@ fun StatsScreen(
                 Column(Modifier.appPadding(16.dp), verticalArrangement = appSpacedBy(12.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            when (chartRange) { "14D" -> "LAST 14 DAYS"; "30D" -> "LAST 30 DAYS"; "90D" -> "LAST 90 DAYS"; else -> "ALL TIME" },
+                            when (chartRange) { "14D" -> "Last 14 days"; "30D" -> "Last 30 days"; "90D" -> "Last 90 days"; else -> "All time" },
                             color = c.text,
                             fontWeight = FontWeight(IronLogType.section.fontWeight),
                             fontSize = IronLogType.section.fontSize.sp,
                         )
-                        Text("sessions / day", color = c.muted, fontSize = IronLogType.micro.fontSize.sp)
+                        Text(if (chartRange == "All") "sessions / interval" else "sessions / day", color = c.muted, fontSize = IronLogType.micro.fontSize.sp)
                     }
                     // Time-range filter chips (GAP-02)
-                    Row(horizontalArrangement = appSpacedBy(6.dp)) {
+                    FlowRow(horizontalArrangement = appSpacedBy(8.dp), verticalArrangement = appSpacedBy(4.dp)) {
                         listOf("14D", "30D", "90D", "All").forEach { range ->
                             val active = chartRange == range
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(IronLogRadius.full.dp))
-                                    .background(if (active) c.accent.copy(alpha = 0.18f) else c.surface)
-                                    .border(1.dp, if (active) c.accent else c.cardBorder, RoundedCornerShape(IronLogRadius.full.dp))
-                                    .clickable { chartRange = range }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
+                            FilterChip(selected = active, onClick = { chartRange = range },
+                                modifier = Modifier.heightIn(min = 48.dp), label = {
                                 Text(
                                     range,
                                     color = if (active) c.accent else c.subtext,
                                     fontSize = IronLogType.micro.fontSize.sp,
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                                 )
-                            }
+                            })
                         }
                     }
                     if (rangedChartPoints.isEmpty()) {
@@ -386,6 +325,13 @@ fun StatsScreen(
             }
         }
         item {
+            StatusWindowStatsCard(
+                state = gamState,
+                totalSessions = state.history.size,
+                onOpen = onOpenStatusWindow,
+            )
+        }
+        item {
             Row(Modifier.fillMaxWidth().appPadding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
                     "Personal Bests",
@@ -435,9 +381,8 @@ fun StatsScreen(
                             maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
-                        val dateLabel = pb.date?.let { "Set $it" }
-                        val prevLabel = pb.previousOrm?.let { "from ~${formatWeightFromKg(it, state.weightUnit)}" }
-                        val metaLine = listOfNotNull(dateLabel, prevLabel).joinToString(" · ")
+                        // CLAUDE-PHONE-005: date shown as a local calendar date; runner-up comparison moves to the right column.
+                        val metaLine = pb.date?.let { "Set ${personalBestDateLabel(it)}" }.orEmpty()
                         if (metaLine.isNotBlank()) {
                             Text(metaLine, color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
                         }
@@ -456,11 +401,11 @@ fun StatsScreen(
                             fontSize = IronLogType.body.fontSize.sp,
                         )
                         pb.previousOrm?.let { prevOrm ->
-                            val delta = pb.estOneRm - prevOrm
-                            val sign = if (delta >= 0) "↑ +" else "↓ "
+                            // previousOrm is the SECOND-BEST estimated 1RM (StatsProjection ranking), not an earlier session.
+                            val label = personalBestRunnerUpLabel(pb.estOneRm - prevOrm) { formatWeightFromKg(it, state.weightUnit) }
                             Text(
-                                "$sign${formatWeightFromKg(kotlin.math.abs(delta), state.weightUnit)}",
-                                color = if (delta >= 0) c.success else c.danger,
+                                label,
+                                color = if (pb.estOneRm - prevOrm > 0.05) c.success else c.muted,
                                 fontSize = IronLogType.micro.fontSize.sp,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -488,7 +433,7 @@ fun StatsScreen(
                     contentAlignment = androidx.compose.ui.Alignment.Center,
                 ) {
                     TextButton(onClick = { pbShowLimit = 25 }) {
-                        Text("SHOW LESS", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
+                        Text("Show less", color = c.muted, fontSize = IronLogType.meta.fontSize.sp)
                     }
                 }
             }
@@ -499,7 +444,7 @@ fun StatsScreen(
                     .flatMap { entry -> entry.exercises }
                     .groupBy { it.name }
                     .mapValues { (_, exercises) ->
-                        exercises.sumOf { ex -> ex.sets.filter { it.type != "warmup" }.sumOf { it.weight * it.reps } }
+                        exercises.sumOf { ex -> ex.sets.sumOf { com.ironlog.app.domain.training.TrainingSetPolicy.externalLoadVolume(ex, it) } }
                     }
                     .entries
                     .sortedByDescending { it.value }
@@ -597,10 +542,10 @@ fun StatsScreen(
                             }
                         }
                     },
-                ) { Text("CLEAR ALL", color = c.danger, fontWeight = FontWeight.Bold) }
+                ) { Text("Clear all", color = c.danger, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(enabled = !clearPbsPending, onClick = { showClearPbsConfirm = false }) { Text("CANCEL", color = c.muted) }
+                TextButton(enabled = !clearPbsPending, onClick = { showClearPbsConfirm = false }) { Text("Cancel", color = c.muted) }
             },
         )
     }
@@ -699,15 +644,15 @@ private fun StatusWindowStatsCard(
             ) {
                 Column {
                     Text(
-                        "STATUS WINDOW",
+                        "Status window",
                         color = c.muted,
                         fontSize = IronLogType.eyebrow.fontSize.sp,
-                        letterSpacing = 3.sp,
+                        letterSpacing = 0.sp,
                     )
                     Text(
                         "${state.rank} grade - Level ${state.level}",
                         color = c.text,
-                        fontWeight = FontWeight.ExtraBold,
+                        fontWeight = FontWeight.SemiBold,
                         fontSize = IronLogType.section.fontSize.sp,
                     )
                     Text(
@@ -717,7 +662,7 @@ private fun StatusWindowStatsCard(
                     )
                 }
                 Text(
-                    "OPEN",
+                    "Open",
                     color = c.accent,
                     fontWeight = FontWeight(IronLogType.button.fontWeight),
                     fontSize = IronLogType.meta.fontSize.sp,
@@ -746,125 +691,43 @@ private fun StatusWindowStatsCard(
 }
 
 @Composable
-private fun FrequencyBars(
-    history: List<HistoryEntry>,
-    barColor: androidx.compose.ui.graphics.Color,
-    trackColor: androidx.compose.ui.graphics.Color,
-    labelColor: androidx.compose.ui.graphics.Color,
-) {
-    val today = LocalDate.now()
-    val counts = remember(history) {
-        val byDay = mutableMapOf<LocalDate, Int>()
-        history.forEach { entry ->
-            val day = parseHistoryInstant(entry.date)?.atZone(ZoneId.systemDefault())?.toLocalDate()
-            if (day != null) byDay[day] = (byDay[day] ?: 0) + 1
-        }
-        (13 downTo 0).map { offset ->
-            val d = today.minusDays(offset.toLong())
-            d to (byDay[d] ?: 0)
-        }
-    }
-    val maxCount = counts.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
-
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = appSpacedBy(4.dp)) {
-        counts.forEach { (date, count) ->
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = appSpacedBy(6.dp),
-                horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp)
-                        .background(trackColor, RoundedCornerShape(6.dp)),
-                    contentAlignment = androidx.compose.ui.Alignment.BottomCenter,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height((56f * (count.toFloat() / maxCount)).dp)
-                            .background(barColor, RoundedCornerShape(6.dp)),
-                    )
-                }
-                // FIXED: 25 — 2-char day labels: Mo, Tu, We, Th, Fr, Sa, Su
-                Text(
-                    date.dayOfWeek.name.take(2).let { "${it[0].uppercaseChar()}${it[1].lowercaseChar()}" },
-                    color = labelColor,
-                    fontSize = IronLogType.micro.fontSize.sp,
-                )
-            }
-        }
+private fun StatsActionGroup(content: @Composable () -> Unit) {
+    val c = useTheme()
+    Card(
+        modifier = Modifier.fillMaxWidth().appPadding(horizontal = 16.dp),
+        shape = RoundedCornerShape(IronLogRadius.lg.dp),
+        colors = CardDefaults.cardColors(containerColor = c.card),
+        border = androidx.compose.foundation.BorderStroke(1.dp, c.cardBorder),
+    ) {
+        content()
     }
 }
 
 @Composable
-private fun QuickNavButton(
+private fun StatsActionRow(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    modifier: Modifier,
     onClick: () -> Unit,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    separated: Boolean = false,
 ) {
     val c = useTheme()
-    Column(
-        modifier
-            .clip(RoundedCornerShape(IronLogRadius.lg.dp))
-            .background(c.card, RoundedCornerShape(IronLogRadius.lg.dp))
-            .border(1.dp, c.cardBorder, RoundedCornerShape(IronLogRadius.lg.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 12.dp, horizontal = 8.dp),
-        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
-        verticalArrangement = appSpacedBy(4.dp),
+    if (separated) HorizontalDivider(Modifier.appPadding(horizontal = 16.dp), color = c.cardBorder)
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = 48.dp)
+            .appPadding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = appSpacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = c.accent)
-        Text(label, color = c.text, fontSize = IronLogType.micro.fontSize.sp, fontWeight = FontWeight(IronLogType.button.fontWeight))
-    }
-}
-
-@Composable
-private fun MiniAction(label: String, modifier: Modifier, onClick: () -> Unit) {
-    val c = useTheme()
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(IronLogRadius.full.dp))
-            .background(c.card, RoundedCornerShape(IronLogRadius.full.dp))
-            .border(1.dp, c.cardBorder, RoundedCornerShape(IronLogRadius.full.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            color = c.text,
-            fontSize = IronLogType.meta.fontSize.sp,
-            fontWeight = FontWeight(IronLogType.button.fontWeight),
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-// FIXED: 24 — Remove shimmer animation; static accent-tinted pill with ✦ star
-@Composable
-private fun CoachMiniAction(modifier: Modifier, onClick: () -> Unit) {
-    val c = useTheme()
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(IronLogRadius.full.dp))
-            .background(c.accent.copy(alpha = 0.12f), RoundedCornerShape(IronLogRadius.full.dp))
-            .border(1.dp, c.accent.copy(alpha = 0.40f), RoundedCornerShape(IronLogRadius.full.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(horizontalArrangement = appSpacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("✦", color = c.accent, fontSize = IronLogType.micro.fontSize.sp)
-            Text("COACH", color = c.accent, fontSize = IronLogType.meta.fontSize.sp, fontWeight = FontWeight(IronLogType.button.fontWeight))
-        }
+        if (icon != null) Icon(icon, contentDescription = null, tint = c.muted, modifier = Modifier.size(20.dp))
+        Text(label, modifier = Modifier.weight(1f), color = c.text, fontSize = IronLogType.body.fontSize.sp)
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = c.muted, modifier = Modifier.size(20.dp))
     }
 }
 
 /** Catmull-Rom spline → list of cubic Bezier segments for smooth chart curves. */
-private fun catmullRomPath(pts: List<Offset>, tension: Float = 0.5f): Path {
+private fun catmullRomPath(pts: List<Offset>, pad: Float, baselineY: Float, tension: Float = 0.5f): Path {
     val path = Path()
     if (pts.isEmpty()) return path
     path.moveTo(pts[0].x, pts[0].y)
@@ -875,16 +738,16 @@ private fun catmullRomPath(pts: List<Offset>, tension: Float = 0.5f): Path {
         val p2 = pts[i + 1]
         val p3 = pts.getOrElse(i + 2) { pts[i + 1] }
         val cp1x = p1.x + (p2.x - p0.x) * tension / 3f
-        val cp1y = p1.y + (p2.y - p0.y) * tension / 3f
+        val cp1y = boundedChartControlY(p1.y + (p2.y - p0.y) * tension / 3f, pad, baselineY)
         val cp2x = p2.x - (p3.x - p1.x) * tension / 3f
-        val cp2y = p2.y - (p3.y - p1.y) * tension / 3f
+        val cp2y = boundedChartControlY(p2.y - (p3.y - p1.y) * tension / 3f, pad, baselineY)
         path.cubicTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y)
     }
     return path
 }
 
 /** Catmull-Rom fill path: starts at baseline, traces the curve, closes back at baseline. */
-private fun catmullRomFillPath(pts: List<Offset>, baselineY: Float, tension: Float = 0.5f): Path {
+private fun catmullRomFillPath(pts: List<Offset>, pad: Float, baselineY: Float, tension: Float = 0.5f): Path {
     val path = Path()
     if (pts.isEmpty()) return path
     path.moveTo(pts[0].x, baselineY)
@@ -895,9 +758,9 @@ private fun catmullRomFillPath(pts: List<Offset>, baselineY: Float, tension: Flo
         val p2 = pts[i + 1]
         val p3 = pts.getOrElse(i + 2) { pts[i + 1] }
         val cp1x = p1.x + (p2.x - p0.x) * tension / 3f
-        val cp1y = p1.y + (p2.y - p0.y) * tension / 3f
+        val cp1y = boundedChartControlY(p1.y + (p2.y - p0.y) * tension / 3f, pad, baselineY)
         val cp2x = p2.x - (p3.x - p1.x) * tension / 3f
-        val cp2y = p2.y - (p3.y - p1.y) * tension / 3f
+        val cp2y = boundedChartControlY(p2.y - (p3.y - p1.y) * tension / 3f, pad, baselineY)
         path.cubicTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y)
     }
     path.lineTo(pts.last().x, baselineY)
@@ -910,9 +773,9 @@ private fun SessionLineChart(
     points: List<com.ironlog.app.ui.model.ChartPoint>,
     lineColor: androidx.compose.ui.graphics.Color,
     dotColor: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier,
     gridColor: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Gray.copy(alpha = 0.25f),
     yMax: Float? = null,
-    modifier: Modifier = Modifier,
 ) {
     if (points.isEmpty()) return
     val values = points.map { it.value.toFloat() }
@@ -940,7 +803,7 @@ private fun SessionLineChart(
         if (pts.size > 1) {
             // Gradient fill under the curve
             drawPath(
-                catmullRomFillPath(pts, baselineY),
+                catmullRomFillPath(pts, pad, baselineY),
                 brush = Brush.verticalGradient(
                     colors = listOf(lineColor.copy(alpha = 0.28f), Color.Transparent),
                     startY = pad,
@@ -948,7 +811,7 @@ private fun SessionLineChart(
                 ),
             )
             // Smooth Catmull-Rom curve
-            drawPath(catmullRomPath(pts), color = lineColor, style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
+            drawPath(catmullRomPath(pts, pad, baselineY), color = lineColor, style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
         }
         pts.forEach { p ->
             drawCircle(color = dotColor, radius = 4f, center = p)
@@ -1001,7 +864,7 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
             Text(
                 value,
                 color = c.text,
-                fontWeight = FontWeight(IronLogType.display.fontWeight),
+                fontWeight = FontWeight.SemiBold,
                 fontSize = IronLogType.title.fontSize.sp,
                 lineHeight = IronLogType.title.lineHeight.sp,
             )
@@ -1012,3 +875,14 @@ private fun StatCard(label: String, value: String, modifier: Modifier = Modifier
 fun parseLocalDate(dateStr: String): LocalDate = LocalDate.parse(dateStr)
 fun estimateOneRM(weight: Double, reps: Int = 5): Int = round(weight * (1 + kotlin.math.max(1, reps) / 30.0)).toInt()
 fun statsGetStreak(history: List<HistoryEntry>): Int = getStreak(history)
+
+/** CLAUDE-PHONE-005: e1RM margin over the next-best performance; equal values are neutral, not an upward arrow. */
+internal fun personalBestRunnerUpLabel(deltaKg: Double, format: (Double) -> String): String = when {
+    deltaKg > 0.05 -> "e1RM +${format(deltaKg)} vs next best"
+    deltaKg < -0.05 -> "e1RM −${format(kotlin.math.abs(deltaKg))} vs next best"
+    else -> "Ties next-best e1RM"
+}
+
+/** Formats a stored local date (yyyy-MM-dd) without any time-zone conversion; unparseable input is shown as-is. */
+internal fun personalBestDateLabel(isoDate: String, locale: java.util.Locale = java.util.Locale.getDefault()): String =
+    runCatching { java.time.LocalDate.parse(isoDate).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", locale)) }.getOrDefault(isoDate)

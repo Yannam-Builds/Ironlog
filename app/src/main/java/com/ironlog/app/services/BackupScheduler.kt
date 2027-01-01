@@ -5,14 +5,18 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.Operation
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.ironlog.app.data.repository.SettingsRepository
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Calendar
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 
 object BackupScheduler {
     private const val BACKUP_WORK_NAME = "ironlog_auto_backup"
+
+    internal suspend fun reconcile(context: Context, settings: SettingsRepository = SettingsRepository()) =
+        reconcileAutoBackupSchedule(settings, { hour, minute -> scheduleDaily(context, hour, minute) }, { cancel(context) })
 
     suspend fun scheduleDaily(context: Context, hour: Int, minute: Int) {
         val req = PeriodicWorkRequestBuilder<BackupWorker>(24, TimeUnit.HOURS)
@@ -44,7 +48,7 @@ object BackupScheduler {
     }
 
     private suspend fun awaitOperation(operation: Operation) {
-        withTimeout(WORK_MANAGER_OPERATION_TIMEOUT_MS) {
+        awaitBackupScheduleOperation(WORK_MANAGER_OPERATION_TIMEOUT_MS) {
             suspendCancellableCoroutine { continuation ->
                 val future = operation.result
                 future.addListener(
@@ -65,4 +69,20 @@ object BackupScheduler {
 
     private val DIRECT_EXECUTOR = Executor { command -> command.run() }
     private const val WORK_MANAGER_OPERATION_TIMEOUT_MS = 10_000L
+}
+
+internal suspend fun awaitBackupScheduleOperation(timeoutMillis: Long, operation: suspend () -> Unit) {
+    checkNotNull(withTimeoutOrNull(timeoutMillis) { operation() }) { "Timed out applying the automatic backup schedule" }
+}
+
+internal suspend fun reconcileAutoBackupSchedule(
+    settings: SettingsRepository, schedule: suspend (Int, Int) -> Unit, cancel: suspend () -> Unit,
+) {
+    if (settings.getBoolean("auto_backup_enabled", false)) {
+        val hour = settings.getString("auto_backup_hour")?.toIntOrNull() ?: 3
+        val minute = settings.getString("auto_backup_minute")?.toIntOrNull() ?: 0
+        schedule(hour, minute)
+    } else {
+        cancel()
+    }
 }

@@ -16,9 +16,10 @@ class IntelligenceInputIntegrityTest {
         assertEquals(0, result.prLast30)
     }
 
-    @Test fun `weighted partial week exposure is not called a personal target deficiency`() {
+    @Test fun `partial week reference credits are not called a personal target deficiency`() {
         val insight = VolumeInterpretationEngine.buildMuscleInsight(mapOf("Chest" to VolumeLandmark(3, "low", 10, 20, 14)))
-        assertTrue(insight.contains("weighted", ignoreCase = true))
+        assertTrue(insight.contains("reference sets", ignoreCase = true))
+        assertTrue(insight.contains("not personal volume requirements", ignoreCase = true))
         assertFalse(insight.contains("your target"))
     }
     @Test fun `unknown metadata is not evidence of an exercise match`() {

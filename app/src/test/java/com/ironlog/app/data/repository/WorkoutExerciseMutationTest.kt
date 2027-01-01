@@ -3,7 +3,6 @@ package com.ironlog.app.data.repository
 import com.ironlog.app.data.objectbox.*
 import com.ironlog.app.data.model.SetInput
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.Dispatchers
 import io.objectbox.BoxStore
 import org.junit.Assert.*
 import org.junit.Rule
@@ -14,11 +13,51 @@ class WorkoutExerciseMutationTest {
     @get:Rule val temporary = TemporaryFolder()
 
     private suspend fun withStore(block: suspend (BoxStore) -> Unit) {
-        val store = MyObjectBox.builder().directory(temporary.newFolder()).build()
-        try { block(store) } finally { store.closeThreadResources(); store.close() }
+        MyObjectBox.builder().directory(temporary.newFolder()).build().useRegistered { store -> block(store) }
     }
 
-    @Test fun `abandon uses injected transaction and cannot clear another active session`() = runBlocking(Dispatchers.IO) {
+    @Test fun `swap then log freezes the replacement and a second swap cannot rewrite the plan or history`() = runBlocking {
+        withStore { store ->
+            val repo = WorkoutRepository(SettingsRepository(store.boxFor(AppSettingEntity::class.java)), store)
+            val bench = ExerciseEntity().apply { uid = "bench"; name = "Bench Press"; trackingType = "weight_reps" }
+            val plank = ExerciseEntity().apply { uid = "plank"; name = "Plank"; trackingType = "duration" }
+            store.boxFor(ExerciseEntity::class.java).put(bench, plank)
+            val workout = WorkoutEntity().apply { uid = "session"; status = "active"; planDayUid = "day" }
+            store.boxFor(WorkoutEntity::class.java).put(workout)
+            val plan = store.boxFor(PlanExerciseEntity::class.java)
+            plan.put(*listOf("first", "second").map { key ->
+                PlanExerciseEntity().apply {
+                    uid = key; planDayUid = "day"; exerciseUid = bench.uid; exercise.target = bench
+                }
+            }.toTypedArray())
+            val row = repo.addExerciseToWorkout(workout.uid, bench.uid)
+            val other = repo.addExerciseToWorkout(workout.uid, plank.uid)
+            val target = PlanSwapTarget("second", bench.uid)
+            suspend fun rejected(day: PlanSwapTarget, expected: String = bench.uid) {
+                assertTrue(runCatching { repo.swapWorkoutExercise(row.uid, plank.uid, workout.uid, expected, day) }.isFailure)
+            }
+            rejected(target.copy(rowUid = "removed"))
+            rejected(target.copy(exerciseUid = "changed"))
+            rejected(target, "stale")
+            assertTrue(plan.all.all { it.exerciseUid == bench.uid })
+            assertEquals("bench", repo.getWorkoutDetailSnapshot(workout.uid)!!.exercises.first { it.uid == row.uid }.exerciseUid)
+            repo.swapWorkoutExercise(row.uid, plank.uid, workout.uid, bench.uid, target)
+            repo.addSet(row.uid, SetInput(uid = "timed", reps = 42.0, restSeconds = 90))
+            assertTrue(runCatching {
+                repo.swapWorkoutExercise(row.uid, bench.uid, workout.uid, plank.uid, PlanSwapTarget("second", plank.uid))
+            }.isFailure)
+            assertEquals(mapOf("first" to "bench", "second" to "plank"), plan.all.associate { it.uid to it.exerciseUid })
+            repo.completeWorkout(workout.uid, durationSecondsOverride = 60)
+            val saved = repo.getWorkoutDetailSnapshot(workout.uid)!!
+            assertEquals(row.uid, saved.sets.single().workoutExerciseUid)
+            assertEquals(42.0, saved.sets.single().reps, 0.0)
+            assertEquals(90, saved.sets.single().restSeconds)
+            assertTrue(saved.exercises.first { it.uid == row.uid }.exerciseSnapshotJson.orEmpty().contains("Plank"))
+            assertTrue(runCatching { repo.swapWorkoutExercise(other.uid, bench.uid, workout.uid, plank.uid) }.isFailure)
+        }
+    }
+
+    @Test fun `abandon uses injected transaction and cannot clear another active session`() = runBlocking {
         withStore { store ->
             val settings = SettingsRepository(store.boxFor(AppSettingEntity::class.java))
             val repo = WorkoutRepository(settings, store)
@@ -37,7 +76,7 @@ class WorkoutExerciseMutationTest {
         }
     }
 
-    @Test fun `completed session cannot be abandoned by stale action`() = runBlocking(Dispatchers.IO) {
+    @Test fun `completed session cannot be abandoned by stale action`() = runBlocking {
         withStore { store ->
             val settings = SettingsRepository(store.boxFor(AppSettingEntity::class.java))
             val repo = WorkoutRepository(settings, store)
@@ -51,7 +90,7 @@ class WorkoutExerciseMutationTest {
         }
     }
 
-    @Test fun `removing middle repeated exercise removes only its sets and compacts durable order`() = runBlocking(Dispatchers.IO) {
+    @Test fun `removing middle repeated exercise removes only its sets and compacts durable order`() = runBlocking {
         withStore { store ->
             val repo = WorkoutRepository(SettingsRepository(store.boxFor(AppSettingEntity::class.java)), store)
             val exercise = ExerciseEntity().apply { uid = "repeated"; name = "Bench" }
@@ -72,7 +111,7 @@ class WorkoutExerciseMutationTest {
         }
     }
 
-    @Test fun `failed outer transaction rolls back exercise removal and its set cascade`() = runBlocking(Dispatchers.IO) {
+    @Test fun `failed outer transaction rolls back exercise removal and its set cascade`() = runBlocking {
         withStore { store ->
             val repo = WorkoutRepository(SettingsRepository(store.boxFor(AppSettingEntity::class.java)), store)
             val exercise = ExerciseEntity().apply { uid = "exercise"; name = "Bench" }

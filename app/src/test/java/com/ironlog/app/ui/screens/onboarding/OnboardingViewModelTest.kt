@@ -45,6 +45,28 @@ class OnboardingViewModelTest {
         assertEquals("builtin", vm.draft.value.intelligenceMode)
     }
 
+    @Test fun `provider change drops the previous draft key`() {
+        val vm = OnboardingViewModel()
+        vm.updateCloudApiKey("synthetic-gemini-key")
+        vm.updateCloudProvider("gemini", "another-model")
+        assertEquals("synthetic-gemini-key", vm.draft.value.cloudAiApiKey)
+        vm.updateCloudProvider("openai", "some-model")
+        assertEquals("", vm.draft.value.cloudAiApiKey)
+        assertEquals("builtin", vm.draft.value.intelligenceMode)
+    }
+
+    @Test fun `a different custom server address requires a new key`() {
+        val vm = OnboardingViewModel()
+        vm.updateCloudProvider("custom", "some-model")
+        vm.updateCloudBaseUrl("https://first.invalid/v1")
+        vm.updateCloudApiKey("synthetic-first-key")
+        vm.updateCloudBaseUrl(" https://first.invalid/v1/ ")
+        assertEquals("synthetic-first-key", vm.draft.value.cloudAiApiKey)
+        vm.updateCloudBaseUrl("https://second.invalid/v1")
+        assertEquals("", vm.draft.value.cloudAiApiKey)
+        assertEquals("builtin", vm.draft.value.intelligenceMode)
+    }
+
     @Test fun `setClassification seeds goalMode default`() {
         val vm = OnboardingViewModel()
         vm.setClassification(progressionStyle = "UNDULATING", defaultGoalMode = "PERFORMANCE")

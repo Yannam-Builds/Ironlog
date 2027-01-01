@@ -1,5 +1,7 @@
 package com.ironlog.app.data.photos
 
+import com.ironlog.app.data.export.MAX_JSON_BACKUP_DOCUMENT_BYTES
+import com.ironlog.app.data.export.readUtf8Document
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -27,6 +29,52 @@ class LocalRestoreSnapshotStore(
         checkedChild(file, checkedDirectory(recoveryDirectory, create = false), mustExist = true)
         true
     }.getOrDefault(false)
+
+    fun hasPhotoCopies(): Boolean = recoveryDirectory.listFiles().orEmpty().any { checkpoint ->
+        isTrustedCheckpoint(checkpoint) && runCatching { checkpointImages(checkpoint).isNotEmpty() }.getOrDefault(false)
+    }
+
+    /** Keeps checkpoints usable, including after an interruption between redaction and image deletion. */
+    fun removePhotoCopies() {
+        if (!recoveryDirectory.exists()) return
+        val root = checkedDirectory(recoveryDirectory, create = false)
+        val checkpoints = checkNotNull(root.listFiles()).filter(::isTrustedCheckpoint)
+        for (checkpoint in checkpoints) {
+            val images = checkpointImages(checkpoint)
+            if (images.isEmpty()) continue
+            val payload = JSONObject(checkpoint.inputStream().use {
+                readUtf8Document(it, MAX_JSON_BACKUP_DOCUMENT_BYTES, "Recovery checkpoint")
+            })
+            val data = payload.getJSONObject("data")
+            val manifest = payload.getJSONObject(PHOTO_MANIFEST_KEY)
+            if (data.optJSONArray("progress_photos")?.length() != 0 || manifest.length() > 0) {
+                data.put("progress_photos", JSONArray())
+                payload.put(PHOTO_MANIFEST_KEY, JSONObject())
+                val temporary = File(root, "${checkpoint.name}.${UUID.randomUUID()}.part")
+                try {
+                    writeDurably(temporary, payload.toString().toByteArray(Charsets.UTF_8))
+                    Files.move(temporary.toPath(), checkpoint.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                } finally {
+                    Files.deleteIfExists(temporary.toPath())
+                }
+            }
+            images.forEach { image ->
+                val directory = checkedDirectory(image.parentFile!!, create = false)
+                check(directory.parentFile == root)
+                Files.delete(checkedChild(image, directory, mustExist = true).toPath())
+            }
+        }
+    }
+
+    private fun checkpointImages(checkpoint: File): List<File> {
+        val imageDirectory = File(checkpoint.parentFile, checkpoint.nameWithoutExtension + "_photos")
+        if (!Files.exists(imageDirectory.toPath(), LinkOption.NOFOLLOW_LINKS)) return emptyList()
+        val directory = checkedDirectory(imageDirectory, create = false)
+        check(directory.parentFile == checkpoint.parentFile?.canonicalFile)
+        return checkNotNull(directory.listFiles())
+            .filter { IMAGE_NAME.matches(it.name) }
+            .map { checkedChild(it, directory, mustExist = true) }
+    }
 
     /** Rolls back newly issued image copies after the caller's database transaction fails. */
     @Synchronized

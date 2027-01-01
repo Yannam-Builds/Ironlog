@@ -14,7 +14,7 @@ class BackupCenterMutationContractTest {
             "src/main/java/com/ironlog/app/ui/screens/settings/BackupCenterScreen.kt",
         ).readText()
         val start = screen.indexOf("fun submitAutoBackupMutation(")
-        val end = screen.indexOf("LaunchedEffect(Unit)", start)
+        val end = screen.indexOf("LaunchedEffect(", start)
         val mutation = screen.substring(start, end)
 
         val issueToken = mutation.indexOf("AutoBackupMutationCoordinator.issueToken()")
@@ -27,8 +27,8 @@ class BackupCenterMutationContractTest {
         assertTrue(mutation.contains("withContext(Dispatchers.IO + NonCancellable)"))
         assertTrue(mutation.contains("AutoBackupMutationCoordinator.runIfCurrent(requestToken)"))
         assertTrue(mutation.contains("repo.setBoolean(\"auto_backup_enabled\", enabled)"))
-        assertTrue(mutation.contains("BackupScheduler.scheduleDaily"))
-        assertTrue(mutation.contains("BackupScheduler.cancel"))
+        assertTrue(mutation.contains("BackupScheduler.reconcile"))
+        assertTrue(mutation.indexOf("repo.setBoolean") < mutation.indexOf("BackupScheduler.reconcile"))
         assertTrue(mutation.contains("WorkoutNotificationBridge.cancelReminderAfterDataMutation"))
         assertTrue(mutation.contains("AutoBackupMutationCoordinator.isCurrent(requestToken)"))
         assertTrue(mutation.contains("restoreAutoBackupUiState"))

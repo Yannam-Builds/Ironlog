@@ -1,0 +1,2318 @@
+{
+ "catalogSize": 1736,
+ "depth": 10,
+ "cases": {
+  "air-bike-alias": [
+   {
+    "id": "air_bike",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "Air Bike"
+   },
+   {
+    "id": "assault_bike",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "recumbent_bike",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "spin_bike",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "stationary_bike",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "hip_airplane",
+    "tier": 7,
+    "score": 80,
+    "matchedAlias": null
+   },
+   {
+    "total": 6
+   }
+  ],
+  "db-incline-press": [
+   {
+    "id": "incline_dumbbell_press",
+    "tier": 4,
+    "score": 393,
+    "matchedAlias": null
+   },
+   {
+    "id": "high_incline_dumbbell_press",
+    "tier": 4,
+    "score": 368,
+    "matchedAlias": null
+   },
+   {
+    "id": "incline_dumbbell_chest_press",
+    "tier": 4,
+    "score": 368,
+    "matchedAlias": null
+   },
+   {
+    "id": "low_incline_dumbbell_press",
+    "tier": 4,
+    "score": 368,
+    "matchedAlias": null
+   },
+   {
+    "id": "hammer_grip_incline_db_bench_press",
+    "tier": 4,
+    "score": 340,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_bench_press",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_chest_press",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_clean_and_press",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_floor_press",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_guillotine_press",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "total": 70
+   }
+  ],
+  "reordered-words": [
+   {
+    "id": "incline_dumbbell_press",
+    "tier": 3,
+    "score": 403,
+    "matchedAlias": null
+   },
+   {
+    "id": "high_incline_dumbbell_press",
+    "tier": 3,
+    "score": 378,
+    "matchedAlias": null
+   },
+   {
+    "id": "incline_dumbbell_chest_press",
+    "tier": 3,
+    "score": 378,
+    "matchedAlias": null
+   },
+   {
+    "id": "low_incline_dumbbell_press",
+    "tier": 3,
+    "score": 378,
+    "matchedAlias": null
+   },
+   {
+    "id": "incline_dumbbell_curl",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "incline_dumbbell_flyes",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "incline_dumbbell_row",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "incline_dumbbell_shrug",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "alternate_incline_dumbbell_curl",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "flexor_incline_dumbbell_curls",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "total": 70
+   }
+  ],
+  "typo-dumbell": [
+   {
+    "id": "incline_dumbbell_press",
+    "tier": 5,
+    "score": 385,
+    "matchedAlias": null
+   },
+   {
+    "id": "incline_dumbbell_chest_press",
+    "tier": 5,
+    "score": 360,
+    "matchedAlias": null
+   },
+   {
+    "id": "high_incline_dumbbell_press",
+    "tier": 5,
+    "score": 350,
+    "matchedAlias": null
+   },
+   {
+    "id": "low_incline_dumbbell_press",
+    "tier": 5,
+    "score": 350,
+    "matchedAlias": null
+   },
+   {
+    "id": "incline_bench_press",
+    "tier": 7,
+    "score": 225,
+    "matchedAlias": null
+   },
+   {
+    "id": "incline_cable_chest_press",
+    "tier": 7,
+    "score": 225,
+    "matchedAlias": null
+   },
+   {
+    "id": "incline_machine_chest_press",
+    "tier": 7,
+    "score": 225,
+    "matchedAlias": null
+   },
+   {
+    "id": "longhaul_incline_bench_press_smith_machine",
+    "tier": 7,
+    "score": 225,
+    "matchedAlias": null
+   },
+   {
+    "id": "leverage_incline_chest_press",
+    "tier": 7,
+    "score": 215,
+    "matchedAlias": null
+   },
+   {
+    "id": "machine_incline_chest_press",
+    "tier": 7,
+    "score": 215,
+    "matchedAlias": null
+   },
+   {
+    "total": 57
+   }
+  ],
+  "transposed-sqaut": [
+   {
+    "id": "longhaul_squat_belt",
+    "tier": 5,
+    "score": 120,
+    "matchedAlias": null
+   },
+   {
+    "id": "squat_jerk",
+    "tier": 5,
+    "score": 120,
+    "matchedAlias": null
+   },
+   {
+    "id": "squat_jump",
+    "tier": 5,
+    "score": 120,
+    "matchedAlias": null
+   },
+   {
+    "id": "longhaul_squat_landmine",
+    "tier": 5,
+    "score": 120,
+    "matchedAlias": null
+   },
+   {
+    "id": "squat_thrust",
+    "tier": 5,
+    "score": 120,
+    "matchedAlias": null
+   },
+   {
+    "id": "squat_with_bands",
+    "tier": 5,
+    "score": 120,
+    "matchedAlias": null
+   },
+   {
+    "id": "squat_with_chains",
+    "tier": 5,
+    "score": 120,
+    "matchedAlias": null
+   },
+   {
+    "id": "anderson_squat",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "back_squat",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "band_squat",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "total": 123
+   }
+  ],
+  "rdl-abbreviation": [
+   {
+    "id": "romanian_deadlift",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "RDL"
+   },
+   {
+    "id": "barbell_romanian_deadlift",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "RDL"
+   },
+   {
+    "id": "cable_romanian_deadlift",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "RDL"
+   },
+   {
+    "id": "dumbbell_romanian_deadlift",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "RDL"
+   },
+   {
+    "id": "kettlebell_romanian_deadlift",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "RDL"
+   },
+   {
+    "id": "b_stance_romanian_deadlift",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "RDL"
+   },
+   {
+    "id": "romanian_deadlift_from_deficit",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "RDL"
+   },
+   {
+    "id": "single_leg_romanian_deadlift",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "RDL"
+   },
+   {
+    "id": "smith_machine_romanian_deadlift",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "RDL"
+   },
+   {
+    "id": "trap_bar_romanian_deadlift",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "RDL"
+   },
+   {
+    "total": 13
+   }
+  ],
+  "db-rdl": [
+   {
+    "id": "dumbbell_romanian_deadlift",
+    "tier": 4,
+    "score": 274,
+    "matchedAlias": null
+   },
+   {
+    "id": "b_stance_dumbbell_romanian_deadlift",
+    "tier": 4,
+    "score": 238,
+    "matchedAlias": null
+   },
+   {
+    "id": "single_leg_dumbbell_romanian_deadlift",
+    "tier": 4,
+    "score": 238,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_clean",
+    "tier": 7,
+    "score": 103,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_curl",
+    "tier": 7,
+    "score": 103,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_flyes",
+    "tier": 7,
+    "score": 103,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_lunges",
+    "tier": 7,
+    "score": 103,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_pronation",
+    "tier": 7,
+    "score": 103,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_pullover",
+    "tier": 7,
+    "score": 103,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_raise",
+    "tier": 7,
+    "score": 103,
+    "matchedAlias": null
+   },
+   {
+    "total": 194
+   }
+  ],
+  "kb-swing": [
+   {
+    "id": "kettlebell_swing",
+    "tier": 4,
+    "score": 318,
+    "matchedAlias": null
+   },
+   {
+    "id": "american_kettlebell_swing",
+    "tier": 4,
+    "score": 274,
+    "matchedAlias": null
+   },
+   {
+    "id": "double_kettlebell_swing",
+    "tier": 4,
+    "score": 274,
+    "matchedAlias": null
+   },
+   {
+    "id": "russian_kettlebell_swing",
+    "tier": 4,
+    "score": 274,
+    "matchedAlias": null
+   },
+   {
+    "id": "single_arm_kettlebell_swing",
+    "tier": 4,
+    "score": 258,
+    "matchedAlias": null
+   },
+   {
+    "id": "onearm_kettlebell_swings",
+    "tier": 4,
+    "score": 256,
+    "matchedAlias": null
+   },
+   {
+    "id": "vertical_swing",
+    "tier": 6,
+    "score": 188,
+    "matchedAlias": null
+   },
+   {
+    "id": "kettlebell_clean",
+    "tier": 7,
+    "score": 103,
+    "matchedAlias": null
+   },
+   {
+    "id": "kettlebell_curl",
+    "tier": 7,
+    "score": 103,
+    "matchedAlias": null
+   },
+   {
+    "id": "kettlebell_halo",
+    "tier": 7,
+    "score": 103,
+    "matchedAlias": null
+   },
+   {
+    "total": 83
+   }
+  ],
+  "ohp-expansion": [
+   {
+    "id": "overhead_press",
+    "tier": 4,
+    "score": 150,
+    "matchedAlias": null
+   },
+   {
+    "id": "seated_barbell_overhead_press",
+    "tier": 4,
+    "score": 115,
+    "matchedAlias": null
+   },
+   {
+    "id": "smith_machine_overhead_shoulder_press",
+    "tier": 4,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "total": 3
+   }
+  ],
+  "sl-ambiguous": [
+   {
+    "id": "single_leg_romanian_deadlift",
+    "tier": 4,
+    "score": 265,
+    "matchedAlias": null
+   },
+   {
+    "id": "barbell_stiff_leg_deadlift",
+    "tier": 4,
+    "score": 255,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_stiff_leg_deadlift",
+    "tier": 4,
+    "score": 255,
+    "matchedAlias": null
+   },
+   {
+    "id": "single_leg_dumbbell_romanian_deadlift",
+    "tier": 4,
+    "score": 255,
+    "matchedAlias": null
+   },
+   {
+    "id": "longhaul_single_leg_romanian_deadlift_landmine",
+    "tier": 4,
+    "score": 255,
+    "matchedAlias": null
+   },
+   {
+    "id": "stifflegged_barbell_deadlift",
+    "tier": 4,
+    "score": 247,
+    "matchedAlias": null
+   },
+   {
+    "id": "stifflegged_dumbbell_deadlift",
+    "tier": 4,
+    "score": 247,
+    "matchedAlias": null
+   },
+   {
+    "id": "smith_machine_stifflegged_deadlift",
+    "tier": 4,
+    "score": 227,
+    "matchedAlias": null
+   },
+   {
+    "id": "deadlift",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "axle_deadlift",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "total": 94
+   }
+  ],
+  "leg-curl": [
+   {
+    "id": "ball_leg_curl",
+    "tier": 3,
+    "score": 281,
+    "matchedAlias": null
+   },
+   {
+    "id": "cable_leg_curl",
+    "tier": 3,
+    "score": 281,
+    "matchedAlias": null
+   },
+   {
+    "id": "seated_leg_curl",
+    "tier": 3,
+    "score": 281,
+    "matchedAlias": null
+   },
+   {
+    "id": "standing_leg_curl",
+    "tier": 3,
+    "score": 281,
+    "matchedAlias": null
+   },
+   {
+    "id": "lying_leg_curls",
+    "tier": 3,
+    "score": 279,
+    "matchedAlias": null
+   },
+   {
+    "id": "lying_leg_curl_machine",
+    "tier": 3,
+    "score": 265,
+    "matchedAlias": null
+   },
+   {
+    "id": "seated_leg_curl_machine",
+    "tier": 3,
+    "score": 265,
+    "matchedAlias": null
+   },
+   {
+    "id": "stability_ball_leg_curl",
+    "tier": 3,
+    "score": 265,
+    "matchedAlias": null
+   },
+   {
+    "id": "standing_cable_leg_curl",
+    "tier": 3,
+    "score": 265,
+    "matchedAlias": null
+   },
+   {
+    "id": "standing_leg_curl_machine",
+    "tier": 3,
+    "score": 265,
+    "matchedAlias": null
+   },
+   {
+    "total": 208
+   }
+  ],
+  "bicep-curl": [
+   {
+    "id": "dumbbell_bicep_curl",
+    "tier": 3,
+    "score": 285,
+    "matchedAlias": null
+   },
+   {
+    "id": "machine_bicep_curl",
+    "tier": 3,
+    "score": 285,
+    "matchedAlias": null
+   },
+   {
+    "id": "bodyweight_biceps_curl",
+    "tier": 3,
+    "score": 283,
+    "matchedAlias": null
+   },
+   {
+    "id": "ring_biceps_curl",
+    "tier": 3,
+    "score": 283,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_alternate_bicep_curl",
+    "tier": 3,
+    "score": 269,
+    "matchedAlias": null
+   },
+   {
+    "id": "cable_crossover_biceps_curl",
+    "tier": 3,
+    "score": 267,
+    "matchedAlias": null
+   },
+   {
+    "id": "incline_inner_biceps_curl",
+    "tier": 3,
+    "score": 267,
+    "matchedAlias": null
+   },
+   {
+    "id": "standing_biceps_cable_curl",
+    "tier": 3,
+    "score": 267,
+    "matchedAlias": null
+   },
+   {
+    "id": "standing_innerbiceps_curl",
+    "tier": 3,
+    "score": 267,
+    "matchedAlias": null
+   },
+   {
+    "id": "seated_dumbbell_inner_biceps_curl",
+    "tier": 3,
+    "score": 257,
+    "matchedAlias": null
+   },
+   {
+    "total": 141
+   }
+  ],
+  "primary-over-secondary-triceps": [
+   {
+    "id": "custom_zorbo_cable_press",
+    "tier": 6,
+    "score": 187,
+    "matchedAlias": null
+   },
+   {
+    "id": "custom_zorbo_cable_fly",
+    "tier": 6,
+    "score": 165,
+    "matchedAlias": null
+   },
+   {
+    "id": "overhead_triceps",
+    "tier": 7,
+    "score": 104,
+    "matchedAlias": null
+   },
+   {
+    "id": "triceps_pushdown",
+    "tier": 7,
+    "score": 104,
+    "matchedAlias": null
+   },
+   {
+    "id": "triceps_stretch",
+    "tier": 7,
+    "score": 104,
+    "matchedAlias": null
+   },
+   {
+    "id": "band_triceps_kickback",
+    "tier": 7,
+    "score": 104,
+    "matchedAlias": null
+   },
+   {
+    "id": "band_triceps_pushdown",
+    "tier": 7,
+    "score": 104,
+    "matchedAlias": null
+   },
+   {
+    "id": "bodyweight_triceps_extension",
+    "tier": 7,
+    "score": 104,
+    "matchedAlias": null
+   },
+   {
+    "id": "cable_triceps_pushdown",
+    "tier": 7,
+    "score": 104,
+    "matchedAlias": null
+   },
+   {
+    "id": "dips__triceps_version",
+    "tier": 7,
+    "score": 104,
+    "matchedAlias": null
+   },
+   {
+    "total": 69
+   }
+  ],
+  "triceps-name-first": [
+   {
+    "id": "triceps_pushdown",
+    "tier": 2,
+    "score": 164,
+    "matchedAlias": null
+   },
+   {
+    "id": "triceps_stretch",
+    "tier": 2,
+    "score": 164,
+    "matchedAlias": null
+   },
+   {
+    "id": "triceps_overhead_extension_with_rope",
+    "tier": 2,
+    "score": 139,
+    "matchedAlias": null
+   },
+   {
+    "id": "triceps_pushdown__rope_attachment",
+    "tier": 2,
+    "score": 139,
+    "matchedAlias": null
+   },
+   {
+    "id": "triceps_pushdown__vbar_attachment",
+    "tier": 2,
+    "score": 134,
+    "matchedAlias": null
+   },
+   {
+    "id": "overhead_triceps",
+    "tier": 3,
+    "score": 154,
+    "matchedAlias": null
+   },
+   {
+    "id": "tricep_dumbbell_kickback",
+    "tier": 3,
+    "score": 145,
+    "matchedAlias": null
+   },
+   {
+    "id": "tricep_side_stretch",
+    "tier": 3,
+    "score": 145,
+    "matchedAlias": null
+   },
+   {
+    "id": "band_triceps_kickback",
+    "tier": 3,
+    "score": 137,
+    "matchedAlias": null
+   },
+   {
+    "id": "band_triceps_pushdown",
+    "tier": 3,
+    "score": 137,
+    "matchedAlias": null
+   },
+   {
+    "total": 373
+   }
+  ],
+  "punctuation-push-up": [
+   {
+    "id": "pushups",
+    "tier": 0,
+    "score": 1000,
+    "matchedAlias": null
+   },
+   {
+    "id": "plyo_kettlebell_pushups",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "Pushup"
+   },
+   {
+    "id": "pushups_with_feet_elevated",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "Pushup"
+   },
+   {
+    "id": "pushups__close_triceps_position",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "Pushup"
+   },
+   {
+    "id": "pushups_with_feet_on_an_exercise_ball",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "Pushup"
+   },
+   {
+    "id": "pushups_close_and_wide_hand_positions",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "Pushup"
+   },
+   {
+    "id": "push_up_burpee",
+    "tier": 2,
+    "score": 293,
+    "matchedAlias": null
+   },
+   {
+    "id": "pushup_wide",
+    "tier": 2,
+    "score": 293,
+    "matchedAlias": null
+   },
+   {
+    "id": "push_up_to_side_plank",
+    "tier": 2,
+    "score": 277,
+    "matchedAlias": null
+   },
+   {
+    "id": "push_up_with_single_leg_raise",
+    "tier": 2,
+    "score": 267,
+    "matchedAlias": null
+   },
+   {
+    "total": 175
+   }
+  ],
+  "compact-pushup": [
+   {
+    "id": "pushups",
+    "tier": 0,
+    "score": 1000,
+    "matchedAlias": null
+   },
+   {
+    "id": "plyo_kettlebell_pushups",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "Pushup"
+   },
+   {
+    "id": "pushups_with_feet_elevated",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "Pushup"
+   },
+   {
+    "id": "pushups__close_triceps_position",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "Pushup"
+   },
+   {
+    "id": "pushups_with_feet_on_an_exercise_ball",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "Pushup"
+   },
+   {
+    "id": "pushups_close_and_wide_hand_positions",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "Pushup"
+   },
+   {
+    "id": "push_up_burpee",
+    "tier": 3,
+    "score": 138,
+    "matchedAlias": null
+   },
+   {
+    "id": "pushup_wide",
+    "tier": 3,
+    "score": 138,
+    "matchedAlias": null
+   },
+   {
+    "id": "push_up_to_side_plank",
+    "tier": 3,
+    "score": 130,
+    "matchedAlias": null
+   },
+   {
+    "id": "archer_push_up",
+    "tier": 3,
+    "score": 128,
+    "matchedAlias": null
+   },
+   {
+    "total": 60
+   }
+  ],
+  "split-push-ups": [
+   {
+    "id": "pushups",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "Pushups"
+   },
+   {
+    "id": "pushups_with_feet_elevated",
+    "tier": 2,
+    "score": 277,
+    "matchedAlias": null
+   },
+   {
+    "id": "pushups__close_triceps_position",
+    "tier": 2,
+    "score": 267,
+    "matchedAlias": null
+   },
+   {
+    "id": "pushups_with_feet_on_an_exercise_ball",
+    "tier": 2,
+    "score": 267,
+    "matchedAlias": null
+   },
+   {
+    "id": "pushups_close_and_wide_hand_positions",
+    "tier": 2,
+    "score": 260,
+    "matchedAlias": null
+   },
+   {
+    "id": "push_up_burpee",
+    "tier": 3,
+    "score": 291,
+    "matchedAlias": null
+   },
+   {
+    "id": "pushup_wide",
+    "tier": 3,
+    "score": 291,
+    "matchedAlias": null
+   },
+   {
+    "id": "handstand_pushups",
+    "tier": 3,
+    "score": 283,
+    "matchedAlias": null
+   },
+   {
+    "id": "archer_push_up",
+    "tier": 3,
+    "score": 281,
+    "matchedAlias": null
+   },
+   {
+    "id": "aztec_push_up",
+    "tier": 3,
+    "score": 281,
+    "matchedAlias": null
+   },
+   {
+    "total": 173
+   }
+  ],
+  "apostrophe-farmers": [
+   {
+    "id": "farmers_walk",
+    "tier": 0,
+    "score": 1000,
+    "matchedAlias": null
+   },
+   {
+    "id": "farmer_s_carry",
+    "tier": 7,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "farmer_carry",
+    "tier": 7,
+    "score": 108,
+    "matchedAlias": null
+   },
+   {
+    "id": "ape_walk",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "crab_walk",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "duck_walk",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "heel_walk",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "monster_walk",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "toe_walk",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "treadmill_walk",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "total": 28
+   }
+  ],
+  "fraction-3-4": [
+   {
+    "id": "34_situp",
+    "tier": 0,
+    "score": 1000,
+    "matchedAlias": null
+   },
+   {
+    "id": "situp",
+    "tier": 7,
+    "score": 215,
+    "matchedAlias": null
+   },
+   {
+    "id": "jackknife_situp",
+    "tier": 7,
+    "score": 215,
+    "matchedAlias": null
+   },
+   {
+    "id": "janda_situp",
+    "tier": 7,
+    "score": 215,
+    "matchedAlias": null
+   },
+   {
+    "id": "press_situp",
+    "tier": 7,
+    "score": 215,
+    "matchedAlias": null
+   },
+   {
+    "id": "l_sit_pull_up",
+    "tier": 7,
+    "score": 215,
+    "matchedAlias": null
+   },
+   {
+    "id": "medicine_ball_sit_up",
+    "tier": 7,
+    "score": 215,
+    "matchedAlias": null
+   },
+   {
+    "id": "frog_situps",
+    "tier": 7,
+    "score": 213,
+    "matchedAlias": null
+   },
+   {
+    "id": "weighted_situps__with_bands",
+    "tier": 7,
+    "score": 213,
+    "matchedAlias": null
+   },
+   {
+    "total": 9
+   }
+  ],
+  "t-bar-row": [
+   {
+    "id": "t_bar_row",
+    "tier": 0,
+    "score": 1000,
+    "matchedAlias": null
+   },
+   {
+    "id": "tbar_row_with_handle",
+    "tier": 2,
+    "score": 403,
+    "matchedAlias": null
+   },
+   {
+    "id": "longhaul_row_t_bar",
+    "tier": 3,
+    "score": 403,
+    "matchedAlias": null
+   },
+   {
+    "id": "lying_tbar_row",
+    "tier": 3,
+    "score": 393,
+    "matchedAlias": null
+   },
+   {
+    "id": "chest_supported_t_bar_row",
+    "tier": 3,
+    "score": 375,
+    "matchedAlias": null
+   },
+   {
+    "id": "onearm_long_bar_row",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "bent_over_onearm_long_bar_row",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "bent_over_twoarm_long_bar_row",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "straight_bar_bench_mid_rows",
+    "tier": 7,
+    "score": 216,
+    "matchedAlias": null
+   },
+   {
+    "id": "barbell_row",
+    "tier": 7,
+    "score": 198,
+    "matchedAlias": null
+   },
+   {
+    "total": 24
+   }
+  ],
+  "two-letter-words-recall": [
+   {
+    "id": "t_bar_row",
+    "tier": 2,
+    "score": 271,
+    "matchedAlias": null
+   },
+   {
+    "id": "tbar_row_with_handle",
+    "tier": 2,
+    "score": 255,
+    "matchedAlias": null
+   },
+   {
+    "id": "longhaul_row_t_bar",
+    "tier": 3,
+    "score": 261,
+    "matchedAlias": null
+   },
+   {
+    "id": "lying_tbar_row",
+    "tier": 3,
+    "score": 245,
+    "matchedAlias": null
+   },
+   {
+    "id": "chest_supported_t_bar_row",
+    "tier": 3,
+    "score": 235,
+    "matchedAlias": null
+   },
+   {
+    "id": "prone_t_raise",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "trx_t_raise",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "b_stance_romanian_deadlift",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "quadruped_t_spine_rotation",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "b_stance_dumbbell_romanian_deadlift",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "total": 11
+   }
+  ],
+  "typing-last-letter": [
+   {
+    "id": "barbell_bench_press",
+    "tier": 2,
+    "score": 408,
+    "matchedAlias": null
+   },
+   {
+    "id": "barbell_bench_press__medium_grip",
+    "tier": 2,
+    "score": 368,
+    "matchedAlias": null
+   },
+   {
+    "id": "barbell_guillotine_bench_press",
+    "tier": 3,
+    "score": 383,
+    "matchedAlias": null
+   },
+   {
+    "id": "decline_barbell_bench_press",
+    "tier": 3,
+    "score": 373,
+    "matchedAlias": null
+   },
+   {
+    "id": "closegrip_barbell_bench_press",
+    "tier": 3,
+    "score": 358,
+    "matchedAlias": null
+   },
+   {
+    "id": "widegrip_barbell_bench_press",
+    "tier": 3,
+    "score": 358,
+    "matchedAlias": null
+   },
+   {
+    "id": "barbell_incline_bench_press__medium_grip",
+    "tier": 3,
+    "score": 358,
+    "matchedAlias": null
+   },
+   {
+    "id": "widegrip_decline_barbell_bench_press",
+    "tier": 3,
+    "score": 348,
+    "matchedAlias": null
+   },
+   {
+    "id": "longhaul_close_grip_feet_up_bench_press_barbell",
+    "tier": 3,
+    "score": 325,
+    "matchedAlias": null
+   },
+   {
+    "id": "palmsup_barbell_wrist_curl_over_a_bench",
+    "tier": 3,
+    "score": 325,
+    "matchedAlias": null
+   },
+   {
+    "total": 62
+   }
+  ],
+  "case-and-spacing": [
+   {
+    "id": "barbell_bench_press",
+    "tier": 0,
+    "score": 1000,
+    "matchedAlias": null
+   },
+   {
+    "id": "barbell_bench_press__medium_grip",
+    "tier": 2,
+    "score": 388,
+    "matchedAlias": null
+   },
+   {
+    "id": "barbell_guillotine_bench_press",
+    "tier": 3,
+    "score": 403,
+    "matchedAlias": null
+   },
+   {
+    "id": "decline_barbell_bench_press",
+    "tier": 3,
+    "score": 393,
+    "matchedAlias": null
+   },
+   {
+    "id": "closegrip_barbell_bench_press",
+    "tier": 3,
+    "score": 378,
+    "matchedAlias": null
+   },
+   {
+    "id": "widegrip_barbell_bench_press",
+    "tier": 3,
+    "score": 378,
+    "matchedAlias": null
+   },
+   {
+    "id": "barbell_incline_bench_press__medium_grip",
+    "tier": 3,
+    "score": 378,
+    "matchedAlias": null
+   },
+   {
+    "id": "widegrip_decline_barbell_bench_press",
+    "tier": 3,
+    "score": 368,
+    "matchedAlias": null
+   },
+   {
+    "id": "longhaul_close_grip_feet_up_bench_press_barbell",
+    "tier": 3,
+    "score": 345,
+    "matchedAlias": null
+   },
+   {
+    "id": "bench_press",
+    "tier": 6,
+    "score": 353,
+    "matchedAlias": null
+   },
+   {
+    "total": 86
+   }
+  ],
+  "short-two-letters": [
+   {
+    "id": "longhaul_squat_belt",
+    "tier": 2,
+    "score": 142,
+    "matchedAlias": null
+   },
+   {
+    "id": "squat_jump",
+    "tier": 2,
+    "score": 142,
+    "matchedAlias": null
+   },
+   {
+    "id": "longhaul_squat_landmine",
+    "tier": 2,
+    "score": 142,
+    "matchedAlias": null
+   },
+   {
+    "id": "squat_thrust",
+    "tier": 2,
+    "score": 142,
+    "matchedAlias": null
+   },
+   {
+    "id": "squat_with_bands",
+    "tier": 2,
+    "score": 142,
+    "matchedAlias": null
+   },
+   {
+    "id": "squat_with_chains",
+    "tier": 2,
+    "score": 142,
+    "matchedAlias": null
+   },
+   {
+    "id": "squat_jerk",
+    "tier": 2,
+    "score": 140,
+    "matchedAlias": null
+   },
+   {
+    "id": "squats__with_bands",
+    "tier": 2,
+    "score": 140,
+    "matchedAlias": null
+   },
+   {
+    "id": "squat_sky_reach",
+    "tier": 2,
+    "score": 125,
+    "matchedAlias": null
+   },
+   {
+    "id": "longhaul_squat_smith_machine",
+    "tier": 2,
+    "score": 125,
+    "matchedAlias": null
+   },
+   {
+    "total": 186
+   }
+  ],
+  "short-no-typo-guess": [
+   {
+    "total": 0
+   }
+  ],
+  "short-typo-four": [
+   {
+    "id": "arnold_press",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "bench_press",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "bent_press",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "board_press",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "bradford_press",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "calf_press",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "chain_press",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "clean_and_press",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "cuban_press",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "devil_press",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "total": 196
+   }
+  ],
+  "single-letter": [
+   {
+    "id": "z_press",
+    "tier": 2,
+    "score": 0,
+    "matchedAlias": null
+   },
+   {
+    "id": "zercher_squats",
+    "tier": 2,
+    "score": 0,
+    "matchedAlias": null
+   },
+   {
+    "id": "zottman_curl",
+    "tier": 2,
+    "score": 0,
+    "matchedAlias": null
+   },
+   {
+    "id": "custom_zorbo_cable_fly",
+    "tier": 2,
+    "score": 0,
+    "matchedAlias": null
+   },
+   {
+    "id": "custom_zorbo_cable_press",
+    "tier": 2,
+    "score": 0,
+    "matchedAlias": null
+   },
+   {
+    "id": "zottman_preacher_curl",
+    "tier": 2,
+    "score": 0,
+    "matchedAlias": null
+   },
+   {
+    "total": 6
+   }
+  ],
+  "no-match": [
+   {
+    "total": 0
+   }
+  ],
+  "stopwords-only": [
+   {
+    "total": 0
+   }
+  ],
+  "custom-by-name": [
+   {
+    "id": "custom_garage_sled_drag",
+    "tier": 2,
+    "score": 291,
+    "matchedAlias": null
+   },
+   {
+    "id": "sled_pull",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "sled_push",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "sled_row",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "backward_sled_drag",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "forward_sled_drag",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "lateral_sled_drag",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "sled_drag__harness",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "sled_reverse_flye",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "bear_crawl_sled_drags",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "total": 13
+   }
+  ],
+  "custom-by-alias": [
+   {
+    "id": "custom_garage_sled_drag",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "Backyard Sled"
+   },
+   {
+    "id": "sled_pull",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "sled_push",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "sled_row",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "backward_sled_drag",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "forward_sled_drag",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "lateral_sled_drag",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "sled_drag__harness",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "sled_reverse_flye",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "bear_crawl_sled_drags",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "total": 13
+   }
+  ],
+  "filter-equipment-machine": [
+   {
+    "id": "machine_curl",
+    "tier": 3,
+    "score": 150,
+    "matchedAlias": null
+   },
+   {
+    "id": "machine_bicep_curl",
+    "tier": 3,
+    "score": 133,
+    "matchedAlias": null
+   },
+   {
+    "id": "machine_preacher_curls",
+    "tier": 3,
+    "score": 133,
+    "matchedAlias": null
+   },
+   {
+    "id": "preacher_curl_machine",
+    "tier": 3,
+    "score": 133,
+    "matchedAlias": null
+   },
+   {
+    "id": "seated_leg_curl",
+    "tier": 3,
+    "score": 133,
+    "matchedAlias": null
+   },
+   {
+    "id": "standing_leg_curl",
+    "tier": 3,
+    "score": 133,
+    "matchedAlias": null
+   },
+   {
+    "id": "lying_leg_curls",
+    "tier": 3,
+    "score": 131,
+    "matchedAlias": null
+   },
+   {
+    "id": "lying_leg_curl_machine",
+    "tier": 3,
+    "score": 125,
+    "matchedAlias": null
+   },
+   {
+    "id": "seated_leg_curl_machine",
+    "tier": 3,
+    "score": 125,
+    "matchedAlias": null
+   },
+   {
+    "id": "standing_leg_curl_machine",
+    "tier": 3,
+    "score": 125,
+    "matchedAlias": null
+   },
+   {
+    "total": 12
+   }
+  ],
+  "filter-muscle-hamstrings": [
+   {
+    "id": "jefferson_curl",
+    "tier": 3,
+    "score": 150,
+    "matchedAlias": null
+   },
+   {
+    "id": "ball_leg_curl",
+    "tier": 3,
+    "score": 133,
+    "matchedAlias": null
+   },
+   {
+    "id": "cable_leg_curl",
+    "tier": 3,
+    "score": 133,
+    "matchedAlias": null
+   },
+   {
+    "id": "hamstring_slider_curl",
+    "tier": 3,
+    "score": 133,
+    "matchedAlias": null
+   },
+   {
+    "id": "nordic_hamstring_curl",
+    "tier": 3,
+    "score": 133,
+    "matchedAlias": null
+   },
+   {
+    "id": "seated_leg_curl",
+    "tier": 3,
+    "score": 133,
+    "matchedAlias": null
+   },
+   {
+    "id": "sliding_hamstring_curl",
+    "tier": 3,
+    "score": 133,
+    "matchedAlias": null
+   },
+   {
+    "id": "standing_leg_curl",
+    "tier": 3,
+    "score": 133,
+    "matchedAlias": null
+   },
+   {
+    "id": "lying_leg_curls",
+    "tier": 3,
+    "score": 131,
+    "matchedAlias": null
+   },
+   {
+    "id": "assisted_nordic_hamstring_curl",
+    "tier": 3,
+    "score": 125,
+    "matchedAlias": null
+   },
+   {
+    "total": 20
+   }
+  ],
+  "index-unavailable": [
+   {
+    "id": "incline_dumbbell_press",
+    "tier": 4,
+    "score": 393,
+    "matchedAlias": null
+   },
+   {
+    "id": "high_incline_dumbbell_press",
+    "tier": 4,
+    "score": 368,
+    "matchedAlias": null
+   },
+   {
+    "id": "incline_dumbbell_chest_press",
+    "tier": 4,
+    "score": 368,
+    "matchedAlias": null
+   },
+   {
+    "id": "low_incline_dumbbell_press",
+    "tier": 4,
+    "score": 368,
+    "matchedAlias": null
+   },
+   {
+    "id": "hammer_grip_incline_db_bench_press",
+    "tier": 4,
+    "score": 340,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_bench_press",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_chest_press",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_clean_and_press",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_floor_press",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_guillotine_press",
+    "tier": 7,
+    "score": 218,
+    "matchedAlias": null
+   },
+   {
+    "total": 70
+   }
+  ],
+  "alias-only-recall": [
+   {
+    "id": "ab_roller",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "Ab Roller"
+   },
+   {
+    "id": "ab_crunch_machine",
+    "tier": 7,
+    "score": 114,
+    "matchedAlias": null
+   },
+   {
+    "id": "barbell_ab_rollout",
+    "tier": 7,
+    "score": 104,
+    "matchedAlias": null
+   },
+   {
+    "id": "machine_ab_crunch",
+    "tier": 7,
+    "score": 104,
+    "matchedAlias": null
+   },
+   {
+    "id": "barbell_ab_rollout__on_knees",
+    "tier": 7,
+    "score": 104,
+    "matchedAlias": null
+   },
+   {
+    "id": "kneeling_ab_wheel_rollout",
+    "tier": 7,
+    "score": 104,
+    "matchedAlias": null
+   },
+   {
+    "id": "standing_ab_wheel_rollout",
+    "tier": 7,
+    "score": 104,
+    "matchedAlias": null
+   },
+   {
+    "id": "wrist_roller",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "total": 8
+   }
+  ],
+  "military-press-alias": [
+   {
+    "id": "overhead_press",
+    "tier": 1,
+    "score": 1000,
+    "matchedAlias": "Military Press"
+   },
+   {
+    "id": "standing_military_press",
+    "tier": 3,
+    "score": 281,
+    "matchedAlias": null
+   },
+   {
+    "id": "machine_shoulder_military_press",
+    "tier": 3,
+    "score": 265,
+    "matchedAlias": null
+   },
+   {
+    "id": "seated_barbell_military_press",
+    "tier": 3,
+    "score": 265,
+    "matchedAlias": null
+   },
+   {
+    "id": "twoarm_kettlebell_military_press",
+    "tier": 3,
+    "score": 255,
+    "matchedAlias": null
+   },
+   {
+    "id": "onearm_kettlebell_military_press_to_the_side",
+    "tier": 3,
+    "score": 248,
+    "matchedAlias": null
+   },
+   {
+    "id": "arnold_press",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "bench_press",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "bent_press",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "id": "board_press",
+    "tier": 7,
+    "score": 100,
+    "matchedAlias": null
+   },
+   {
+    "total": 191
+   }
+  ],
+  "broad-press-uncapped": [
+   {
+    "id": "press_situp",
+    "tier": 2,
+    "score": 143,
+    "matchedAlias": null
+   },
+   {
+    "id": "arnold_press",
+    "tier": 3,
+    "score": 150,
+    "matchedAlias": null
+   },
+   {
+    "id": "bench_press",
+    "tier": 3,
+    "score": 150,
+    "matchedAlias": null
+   },
+   {
+    "id": "bent_press",
+    "tier": 3,
+    "score": 150,
+    "matchedAlias": null
+   },
+   {
+    "id": "board_press",
+    "tier": 3,
+    "score": 150,
+    "matchedAlias": null
+   },
+   {
+    "id": "bradford_press",
+    "tier": 3,
+    "score": 150,
+    "matchedAlias": null
+   },
+   {
+    "id": "calf_press",
+    "tier": 3,
+    "score": 150,
+    "matchedAlias": null
+   },
+   {
+    "id": "chain_press",
+    "tier": 3,
+    "score": 150,
+    "matchedAlias": null
+   },
+   {
+    "id": "clean_and_press",
+    "tier": 3,
+    "score": 150,
+    "matchedAlias": null
+   },
+   {
+    "id": "cuban_press",
+    "tier": 3,
+    "score": 150,
+    "matchedAlias": null
+   },
+   {
+    "total": 191
+   }
+  ],
+  "partial-below-full": [
+   {
+    "id": "cable_lateral_raise",
+    "tier": 0,
+    "score": 1000,
+    "matchedAlias": null
+   },
+   {
+    "id": "cable_lateral_raise_single_arm",
+    "tier": 2,
+    "score": 388,
+    "matchedAlias": null
+   },
+   {
+    "id": "cable_seated_lateral_raise",
+    "tier": 3,
+    "score": 403,
+    "matchedAlias": null
+   },
+   {
+    "id": "leaning_cable_lateral_raise",
+    "tier": 3,
+    "score": 393,
+    "matchedAlias": null
+   },
+   {
+    "id": "behind_the_back_cable_lateral_raise",
+    "tier": 3,
+    "score": 378,
+    "matchedAlias": null
+   },
+   {
+    "id": "cross_body_cable_lateral_raise",
+    "tier": 3,
+    "score": 378,
+    "matchedAlias": null
+   },
+   {
+    "id": "single_arm_cable_lateral_raise",
+    "tier": 3,
+    "score": 378,
+    "matchedAlias": null
+   },
+   {
+    "id": "cable_front_raise",
+    "tier": 7,
+    "score": 228,
+    "matchedAlias": null
+   },
+   {
+    "id": "cable_lateral_lunge",
+    "tier": 7,
+    "score": 228,
+    "matchedAlias": null
+   },
+   {
+    "id": "cable_y_raise",
+    "tier": 7,
+    "score": 228,
+    "matchedAlias": null
+   },
+   {
+    "total": 28
+   }
+  ],
+  "plural-curls": [
+   {
+    "id": "lying_leg_curls",
+    "tier": 3,
+    "score": 281,
+    "matchedAlias": null
+   },
+   {
+    "id": "ball_leg_curl",
+    "tier": 3,
+    "score": 279,
+    "matchedAlias": null
+   },
+   {
+    "id": "cable_leg_curl",
+    "tier": 3,
+    "score": 279,
+    "matchedAlias": null
+   },
+   {
+    "id": "seated_leg_curl",
+    "tier": 3,
+    "score": 279,
+    "matchedAlias": null
+   },
+   {
+    "id": "standing_leg_curl",
+    "tier": 3,
+    "score": 279,
+    "matchedAlias": null
+   },
+   {
+    "id": "lying_leg_curl_machine",
+    "tier": 3,
+    "score": 263,
+    "matchedAlias": null
+   },
+   {
+    "id": "seated_leg_curl_machine",
+    "tier": 3,
+    "score": 263,
+    "matchedAlias": null
+   },
+   {
+    "id": "stability_ball_leg_curl",
+    "tier": 3,
+    "score": 263,
+    "matchedAlias": null
+   },
+   {
+    "id": "standing_cable_leg_curl",
+    "tier": 3,
+    "score": 263,
+    "matchedAlias": null
+   },
+   {
+    "id": "standing_leg_curl_machine",
+    "tier": 3,
+    "score": 263,
+    "matchedAlias": null
+   },
+   {
+    "total": 208
+   }
+  ],
+  "partial-typo-prefix": [
+   {
+    "id": "dumbbell_clean",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_curl",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_flyes",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_lunges",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_pronation",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_pullover",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_raise",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_row",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_scaption",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "id": "dumbbell_shrug",
+    "tier": 5,
+    "score": 110,
+    "matchedAlias": null
+   },
+   {
+    "total": 183
+   }
+  ]
+ }
+}

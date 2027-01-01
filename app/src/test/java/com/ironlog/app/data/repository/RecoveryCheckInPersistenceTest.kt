@@ -20,7 +20,7 @@ class RecoveryCheckInPersistenceTest {
             assertEquals(ManualRecoveryInput(2, 4, 3, recordedAt = 123456789L), RecoveryCheckInCodec.decode(rows["manual_recovery_input"], 123456789L))
             assertEquals("true", rows["pain_flag_Push"])
             assertEquals("false", rows["pain_flag_Pull"])
-            assertEquals(7, store.boxFor(AppSettingEntity::class.java).count().toInt())
+            assertEquals(RECOVERY_PAIN_REGIONS.size + 1, store.boxFor(AppSettingEntity::class.java).count().toInt())
         }
     }
     @Test fun `invalid checkin cannot partially replace previous pain state`() = runBlocking {
@@ -31,6 +31,18 @@ class RecoveryCheckInPersistenceTest {
             assertEquals("true", repo.getString("pain_flag_Pull"))
             assertNull(repo.getString("manual_recovery_input"))
             assertNull(repo.getString("pain_flag_Push"))
+        }
+    }
+    @Test fun `fine pain replaces legacy flag atomically and survives repository recreation`() = runBlocking {
+        MyObjectBox.builder().directory(temporary.newFolder()).build().use { store ->
+            val box = store.boxFor(AppSettingEntity::class.java)
+            val repo = SettingsRepository(box)
+            repo.setString("pain_flag_Arms", "true")
+            repo.saveRecoveryCheckIn(ManualRecoveryInput(2, 4, 3), setOf("biceps"), 123456789L)
+            val recreated = SettingsRepository(box)
+            assertEquals("true", recreated.getString("pain_flag_biceps"))
+            assertEquals("false", recreated.getString("pain_flag_triceps"))
+            assertEquals("false", recreated.getString("pain_flag_Arms"))
         }
     }
 }

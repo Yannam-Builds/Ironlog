@@ -71,6 +71,23 @@ class TrainingSetPolicyTest {
         assertEquals(0.0, TrainingSetPolicy.externalLoadVolume(exercise, set(Double.MAX_VALUE, 30.0)), 0.0)
     }
 
+    @Test fun resistanceStationsUseExternalLoadAfterSwapAndInHistory() {
+        for ((name, equipment) in listOf("Ab Crunch Machine" to "Machine", "Crunch" to "Cable", "Cable Crunch" to "", "Seated Dip Machine" to "Machine")) {
+            val row = ex("weight_reps").copy(name = name, equipment = equipment)
+            assertFalse(name, TrainingSetPolicy.isBodyweight(row))
+            assertEquals(name, TrackingMode.LOAD_REPS, TrainingSetPolicy.tracking(row))
+            assertEquals(300.0, TrainingSetPolicy.externalLoadVolume(row, set(25.0, 12.0)), 0.0)
+        }
+    }
+
+    @Test fun explicitBodyweightAndAssistedMovementsKeepTheirModes() {
+        val dip = ex("weight_reps").copy(name = "Assisted Dip", equipment = "Machine")
+        assertEquals(TrackingMode.ASSISTED_REPS, TrainingSetPolicy.tracking(dip))
+        assertTrue(TrainingSetPolicy.isBodyweight(dip.copy(name = "Crunch", isBodyweight = true)))
+        assertTrue(TrainingSetPolicy.isBodyweight(dip.copy(name = "Crunch", trackingType = "weighted_bodyweight")))
+        assertTrue(TrainingSetPolicy.isBodyweight(ex("weight_reps").copy(name = "3/4 Sit-Up")))
+    }
+
     private fun ex(type: String?) = HistoryExercise(name = "Synthetic", trackingType = type)
     private fun set(weight: Double = 100.0, reps: Double = 8.0) = HistoryExerciseSet(weight = weight, reps = reps)
 }

@@ -1,57 +1,52 @@
 package com.ironlog.app.ui.screens.onboarding.steps
 
-import com.ironlog.app.ui.theme.appGapDp
-import com.ironlog.app.ui.theme.appPadding
+import androidx.core.net.toUri
 import android.Manifest
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import com.ironlog.app.ui.theme.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationManagerCompat
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ironlog.app.R
 import com.ironlog.app.data.health.HealthConnectRepository
-import com.ironlog.app.ui.screens.onboarding.GlowButton
-import com.ironlog.app.ui.screens.onboarding.OnboardingConfig
+import com.ironlog.app.ui.context.useTheme
 import com.ironlog.app.ui.screens.onboarding.OnboardingPageHeader
-import com.ironlog.app.ui.screens.onboarding.SetupReward
+import com.ironlog.app.ui.screens.onboarding.OnboardingPrimaryButton
+import com.ironlog.app.ui.screens.onboarding.OnboardingRow
+import com.ironlog.app.ui.screens.onboarding.OnboardingScrollablePage
+import com.ironlog.app.ui.screens.onboarding.OnboardingSection
+import com.ironlog.app.ui.screens.onboarding.onboardingPermissionSnapshot
+import com.ironlog.app.ui.theme.Text
+import com.ironlog.app.ui.theme.appGapDp
+import kotlinx.coroutines.CancellationException
 
 @Composable
 fun Step7Permissions(
@@ -63,9 +58,13 @@ fun Step7Permissions(
 ) {
     val context = LocalContext.current
     val healthRepo = remember(context) { HealthConnectRepository(context.applicationContext) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var refreshRevision by remember { mutableIntStateOf(0) }
+    var healthGrantedCount by remember { mutableIntStateOf(0) }
+    var allHealthGranted by remember { mutableStateOf(false) }
     var healthAvailable by remember { mutableStateOf(false) }
     var healthStatus by remember { mutableStateOf<String?>(null) }
-    var healthSdkStatus by remember { mutableStateOf(HealthConnectClient.SDK_UNAVAILABLE) }
+    var healthSdkStatus by remember { mutableIntStateOf(HealthConnectClient.SDK_UNAVAILABLE) }
 
     fun openHealthConnectSettings() {
         val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -82,9 +81,9 @@ fun Step7Permissions(
 
     fun openHealthConnectInstallOrUpdate() {
         val hcPackage = "com.google.android.apps.healthdata"
-        val marketIntent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$hcPackage"))
+        val marketIntent = Intent(Intent.ACTION_VIEW, "market://details?id=$hcPackage".toUri())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val webIntent = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$hcPackage"))
+        val webIntent = Intent(Intent.ACTION_VIEW, "https://play.google.com/store/apps/details?id=$hcPackage".toUri())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(marketIntent) }
             .onFailure { context.startActivity(webIntent) }
@@ -92,137 +91,121 @@ fun Step7Permissions(
 
     val hcLauncher = rememberLauncherForActivityResult(
         PermissionController.createRequestPermissionResultContract()
-    ) { granted ->
-        val ok = granted.containsAll(healthRepo.requiredPermissions)
-        onHealthConnectGranted(ok)
-        healthStatus = if (ok) "Read-only Health Connect context is connected." else "Health Connect was not granted. You can enable it later in Settings."
-    }
+    ) { _ -> refreshRevision++ }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { granted -> onNotificationsGranted(granted) }
+    ) { _ -> refreshRevision++ }
 
-    LaunchedEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshRevision++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(healthRepo, refreshRevision) {
+        val notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        onNotificationsGranted(notificationsEnabled)
         healthSdkStatus = HealthConnectClient.getSdkStatus(context.applicationContext)
         healthAvailable = healthRepo.isAvailable()
-        if (!healthAvailable) {
-            healthStatus = when (healthSdkStatus) {
-                HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED ->
-                    "Health Connect needs install/update. Tap Allow to open Play Store."
-                else ->
-                    "Health Connect is not available on this device."
-            }
-        } else if (healthRepo.hasAllPermissions()) {
-            onHealthConnectGranted(true)
-            healthStatus = "Read-only Health Connect context is already connected."
+        val grants = try {
+            if (healthAvailable) healthRepo.grantedPermissions() else emptySet()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptySet()
+        }
+        val snapshot = onboardingPermissionSnapshot(notificationsEnabled, healthAvailable, grants, healthRepo.requiredPermissions)
+        onNotificationsGranted(snapshot.notificationsGranted)
+        onHealthConnectGranted(snapshot.healthConnected)
+        healthGrantedCount = snapshot.healthGrantedCount
+        allHealthGranted = snapshot.allHealthGranted
+        healthStatus = when {
+            !healthAvailable && healthSdkStatus == HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED ->
+                "Needs an install or update. Allow opens the Play Store."
+            !healthAvailable -> "Not available on this phone."
+            snapshot.allHealthGranted -> "Connected · read-only"
+            snapshot.healthConnected -> "Partly connected ($healthGrantedCount of ${healthRepo.requiredPermissions.size}) · Allow adds the rest"
+            else -> "Not connected"
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(OnboardingConfig.bgDark)
-            .verticalScroll(rememberScrollState())
-            .appPadding(start = 24.dp, top = 32.dp, end = 24.dp, bottom = 64.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+    val c = useTheme()
+    OnboardingScrollablePage(footer = { OnboardingPrimaryButton("Continue", onNext) }) {
         OnboardingPageHeader(
-            step = "Optional connections",
-            title = "Enable benefits when you need them.",
-            body = "Nothing here blocks training. IronLog asks the system only after you tap Allow, and every connection can be changed later.",
+            title = "Optional access",
+            body = "IronLog works fully without either. You can allow or remove access later in Settings.",
         )
-        Spacer(Modifier.height(appGapDp(22.dp)))
-
-        PermissionCard(
-            title = stringResource(R.string.onb_perm_health_title),
-            description = stringResource(R.string.onb_perm_health_desc),
-            granted = healthConnectGranted,
-            status = healthStatus,
-            onGrant = {
-                if (!healthAvailable) {
-                    healthStatus = if (healthSdkStatus == HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED) {
-                        "Opening Health Connect in Play Store..."
-                    } else {
-                        "Opening Health Connect settings..."
-                    }
-                    if (healthSdkStatus == HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED) {
-                        openHealthConnectInstallOrUpdate()
-                    } else {
-                        openHealthConnectSettings()
-                    }
-                } else {
-                    hcLauncher.launch(healthRepo.requiredPermissions)
-                }
-            },
-        )
-        Spacer(Modifier.height(appGapDp(12.dp)))
-        PermissionCard(
-            title = stringResource(R.string.onb_perm_notif_title),
-            description = stringResource(R.string.onb_perm_notif_desc),
-            granted = notificationsGranted,
-            onGrant = {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else {
-                    onNotificationsGranted(true)
-                }
-            },
-        )
-
         Spacer(Modifier.height(appGapDp(20.dp)))
-        SetupReward("Health signals remain context only; notifications protect planned-session streaks", Modifier.fillMaxWidth())
-        Spacer(Modifier.height(appGapDp(14.dp)))
-        GlowButton(text = stringResource(R.string.onb_perm_cta), onClick = onNext)
+        OnboardingSection(title = "Access") {
+            OnboardingRow(
+                title = stringResource(R.string.onb_perm_health_title),
+                description = stringResource(R.string.onb_perm_health_desc),
+                status = healthStatus,
+                statusColor = if (healthConnectGranted) c.accent else c.muted,
+                trailing = {
+                    AccessButton(granted = healthConnectGranted, allowMore = !allHealthGranted) {
+                        if (!healthAvailable) {
+                            healthStatus = if (healthSdkStatus == HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED) {
+                                "Opening Health Connect in Play Store..."
+                            } else {
+                                "Opening Health Connect settings..."
+                            }
+                            if (healthSdkStatus == HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED) {
+                                openHealthConnectInstallOrUpdate()
+                            } else {
+                                openHealthConnectSettings()
+                            }
+                        } else {
+                            hcLauncher.launch(healthRepo.requiredPermissions)
+                        }
+                    }
+                },
+            )
+            OnboardingRow(
+                title = stringResource(R.string.onb_perm_notif_title),
+                description = stringResource(R.string.onb_perm_notif_desc),
+                status = if (notificationsGranted) "Allowed" else "Not allowed yet",
+                statusColor = if (notificationsGranted) c.accent else c.muted,
+                divider = false,
+                trailing = {
+                    AccessButton(granted = notificationsGranted, allowMore = !notificationsGranted) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                    }
+                },
+            )
+        }
     }
 }
 
+/** Allow is an action (accent outline); once everything is granted it settles into a quiet state label. */
 @Composable
-private fun PermissionCard(
-    title: String,
-    description: String,
-    granted: Boolean,
-    status: String? = null,
-    onGrant: () -> Unit,
-) {
-    val borderColor by animateColorAsState(
-        targetValue = if (granted) OnboardingConfig.grantedColor else OnboardingConfig.cardBorder,
-        animationSpec = tween(300),
-        label = "permBorder",
-    )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(OnboardingConfig.surfaceDark)
-            .border(if (granted) 1.5.dp else 1.dp, borderColor, RoundedCornerShape(22.dp))
-            .appPadding(18.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun AccessButton(granted: Boolean, allowMore: Boolean, onGrant: () -> Unit) {
+    val c = useTheme()
+    OutlinedButton(
+        onClick = onGrant,
+        enabled = allowMore,
+        shape = CircleShape,
+        border = BorderStroke(1.dp, if (allowMore) c.accent else c.cardBorder),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = Color.Transparent,
+            contentColor = c.accent,
+            disabledContentColor = c.subtext,
+        ),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        modifier = Modifier.heightIn(min = 48.dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-            Spacer(Modifier.height(appGapDp(4.dp)))
-            Text(description, color = OnboardingConfig.textMuted, fontSize = 13.sp, lineHeight = 18.sp)
-            if (!status.isNullOrBlank()) {
-                Spacer(Modifier.height(appGapDp(6.dp)))
-                Text(status, color = if (granted) OnboardingConfig.grantedColor else OnboardingConfig.accentGold, fontSize = 12.sp)
-            }
-        }
-        Spacer(Modifier.width(appGapDp(12.dp)))
-        OutlinedButton(
-            onClick = onGrant,
-            enabled = !granted,
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = if (granted) OnboardingConfig.grantedColor.copy(alpha = 0.18f) else Color.Transparent,
-                contentColor = if (granted) Color.White else OnboardingConfig.accentBlue,
-            ),
-            border = BorderStroke(1.dp, if (granted) OnboardingConfig.grantedColor else OnboardingConfig.accentBlue),
-            shape = RoundedCornerShape(999.dp),
-        ) {
-            Text(
-                text = if (granted) stringResource(R.string.onb_perm_granted) else stringResource(R.string.onb_perm_grant),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-            )
-        }
+        Text(
+            if (granted && !allowMore) stringResource(R.string.onb_perm_granted) else stringResource(R.string.onb_perm_grant),
+            style = MaterialTheme.typography.labelLarge,
+            maxLines = 1,
+        )
     }
 }

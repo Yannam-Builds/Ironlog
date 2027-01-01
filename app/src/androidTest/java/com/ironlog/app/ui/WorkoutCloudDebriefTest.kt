@@ -23,11 +23,11 @@ class WorkoutCloudDebriefTest {
                 WorkoutCloudDebrief(mode, configured, "synthetic", load = { calls++; "Synthetic debrief" })
             } }
         }
-        compose.onNodeWithText("AI SESSION DEBRIEF").assertDoesNotExist()
+        compose.onNodeWithText("AI session debrief").assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, calls); mode = "apex_engine" }
-        compose.onNodeWithText("AI SESSION DEBRIEF").assertDoesNotExist()
+        compose.onNodeWithText("AI session debrief").assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, calls); mode = "cloud_ai"; configured = false }
-        compose.onNodeWithText("AI SESSION DEBRIEF").assertDoesNotExist()
+        compose.onNodeWithText("AI session debrief").assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, calls); configured = true }
         compose.onNodeWithText("Synthetic debrief").assertExists()
         compose.runOnIdle { assertEquals(1, calls) }
@@ -47,7 +47,7 @@ class WorkoutCloudDebriefTest {
         }
         compose.onNodeWithText("Preparing your debrief…").assertExists()
         compose.runOnIdle { mode = "training_intelligence" }
-        compose.onNodeWithText("AI SESSION DEBRIEF").assertDoesNotExist()
+        compose.onNodeWithText("AI session debrief").assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, cancelled); mode = "cloud_ai" }
         compose.onNodeWithText("Preparing your debrief…").assertExists()
         compose.runOnIdle { assertEquals(2, calls) }

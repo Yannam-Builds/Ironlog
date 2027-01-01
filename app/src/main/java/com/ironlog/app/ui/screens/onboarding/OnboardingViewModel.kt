@@ -3,10 +3,12 @@ package com.ironlog.app.ui.screens.onboarding
 import androidx.lifecycle.ViewModel
 import com.ironlog.app.domain.intelligence.INTELLIGENCE_MODE_BUILTIN
 import com.ironlog.app.domain.intelligence.INTELLIGENCE_MODE_CLOUD_AI
+import com.ironlog.app.domain.intelligence.normalizeCloudEndpoint
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
 import java.time.Year
 
 data class OnboardingDraft(
@@ -20,13 +22,15 @@ data class OnboardingDraft(
     val cloudAiApiKey: String = "",
     val cloudAiModelName: String = "gemini-2.0-flash-lite",
     val cloudAiProviderPreset: String = "gemini",
+    val cloudAiBaseUrl: String = "",
+    val starterTemplateId: String? = null,
     val intelligenceMode: String = INTELLIGENCE_MODE_BUILTIN,
     val healthConnectGranted: Boolean = false,
     val notificationsGranted: Boolean = false,
     // Step 3 — Baseline calibration fields
     val yearOfBirth: Int = 2000,
-    val bodyweightKg: Int = 70,
-    val trainingAgeMonths: Int = 6,
+    val bodyweightKg: Int = 0,
+    val trainingAgeMonths: Int = 0,
     val hasPastTraining: Boolean = false,
     val hasGymAccess: Boolean = true,
     val baselinePushups: Int = 0,
@@ -53,6 +57,39 @@ class OnboardingViewModel : ViewModel() {
     private val _draft = MutableStateFlow(OnboardingDraft())
     val draft: StateFlow<OnboardingDraft> = _draft.asStateFlow()
 
+    private val completionMutex = Mutex()
+    private val _isCompleting = MutableStateFlow(false)
+    val isCompleting: StateFlow<Boolean> = _isCompleting.asStateFlow()
+    private var completed = false
+
+    suspend fun completeSetup(commit: suspend () -> Unit): Boolean {
+        if (!completionMutex.tryLock()) return false
+        try {
+            if (completed) return false
+            _isCompleting.value = true
+            commit()
+            completed = true
+            return true
+        } finally {
+            _isCompleting.value = false
+            completionMutex.unlock()
+        }
+    }
+
+    fun selectStarterTemplate(id: String?) { _draft.update { it.copy(starterTemplateId = id) } }
+    fun updateCloudBaseUrl(url: String) {
+        _draft.update { current ->
+            val edited = current.copy(cloudAiBaseUrl = url.trim())
+            if (normalizeCloudEndpoint(onboardingCloudBaseUrl(current)) == normalizeCloudEndpoint(onboardingCloudBaseUrl(edited))) {
+                edited
+            } else {
+                edited.copy(cloudAiApiKey = "", intelligenceMode = INTELLIGENCE_MODE_BUILTIN)
+            }
+        }
+    }
+    fun useLocalCoaching() { _draft.update { it.copy(intelligenceMode = INTELLIGENCE_MODE_BUILTIN) } }
+    fun useCloudCoaching() { _draft.update { it.copy(intelligenceMode = INTELLIGENCE_MODE_CLOUD_AI) } }
+
     fun updateUserName(name: String) {
         _draft.update { it.copy(userName = name.take(30)) }
     }
@@ -75,16 +112,29 @@ class OnboardingViewModel : ViewModel() {
         _draft.update { it.copy(weightUnit = if (unit.equals("lbs", ignoreCase = true)) "lbs" else "kg") }
     }
 
+    private var goalExplicitlyChosen = false
+
     fun setClassification(progressionStyle: String, defaultGoalMode: String) {
-        _draft.update { it.copy(progressionStyle = progressionStyle, goalMode = defaultGoalMode) }
+        _draft.update { it.copy(progressionStyle = progressionStyle, goalMode = if (goalExplicitlyChosen) it.goalMode else defaultGoalMode) }
     }
 
     fun setGoalMode(mode: String) {
+        goalExplicitlyChosen = true
         _draft.update { it.copy(goalMode = mode) }
     }
 
     fun updateCloudProvider(provider: String, defaultModel: String) {
-        _draft.update { it.copy(cloudAiProviderPreset = provider.lowercase(), cloudAiModelName = defaultModel) }
+        val preset = provider.lowercase()
+        _draft.update { current ->
+            if (preset == current.cloudAiProviderPreset) {
+                current.copy(cloudAiModelName = defaultModel)
+            } else {
+                current.copy(
+                    cloudAiProviderPreset = preset, cloudAiModelName = defaultModel, cloudAiBaseUrl = "",
+                    cloudAiApiKey = "", intelligenceMode = INTELLIGENCE_MODE_BUILTIN,
+                )
+            }
+        }
     }
 
     fun updateCloudApiKey(key: String) {

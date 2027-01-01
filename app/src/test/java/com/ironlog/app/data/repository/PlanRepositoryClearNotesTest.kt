@@ -7,7 +7,7 @@ import com.ironlog.app.data.objectbox.ExerciseEntity
 import com.ironlog.app.data.objectbox.MyObjectBox
 import com.ironlog.app.data.objectbox.PlanEntity
 import com.ironlog.app.data.objectbox.PlanExerciseEntity
-import kotlinx.coroutines.Dispatchers
+import com.ironlog.app.data.objectbox.useRegistered
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -20,8 +20,8 @@ class PlanRepositoryClearNotesTest {
 
     @Test
     fun `clear plan notes clears only the selected plan and preserves library notes`() =
-        runBlocking(Dispatchers.IO) {
-            MyObjectBox.builder().directory(temporary.newFolder("clear-plan-notes")).build().use { store ->
+        runBlocking {
+            MyObjectBox.builder().directory(temporary.newFolder("clear-plan-notes")).build().useRegistered { store ->
                 val repository = PlanRepository(store)
                 val exerciseBox = store.boxFor(ExerciseEntity::class.java)
                 val planBox = store.boxFor(PlanEntity::class.java)

@@ -51,6 +51,7 @@ data class UiPlan(
 )
 
 @Immutable
+@Serializable
 data class HistoryExerciseSet(
     val id: String = "",
     val weight: Double = 0.0,
@@ -68,6 +69,7 @@ data class HistoryExerciseSet(
 )
 
 @Immutable
+@Serializable
 data class HistoryExercise(
     val id: String = "",
     val exerciseId: String = "",
@@ -87,6 +89,7 @@ data class HistoryExercise(
 )
 
 @Immutable
+@Serializable
 data class HistoryEntry(
     val id: String,
     val date: String,
@@ -143,6 +146,7 @@ data class IronLogSettings(
     val effortTracking: String = "off",
     val defaultRestSeconds: Int = 90,
     val defaultRestHeavySeconds: Int = 180,
+    val previousPerformanceScope: String = "ANY_WORKOUT",
     val barWeightKg: Double = 20.0,
     val weeklyGoalDays: Int = 4,
     /** Monday=0 through Sunday=6. Kept alongside the count so exact onboarding choices survive. */

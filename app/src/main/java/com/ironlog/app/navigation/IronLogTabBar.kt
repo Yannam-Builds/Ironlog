@@ -1,6 +1,8 @@
 package com.ironlog.app.navigation
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -14,15 +16,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ironlog.app.ui.context.useTheme
+import com.ironlog.app.ui.components.rememberWorkoutMotionAllowed
 import com.ironlog.app.ui.theme.LocalLiquidGlassEnabled
 import com.ironlog.app.ui.theme.Text
 import dev.chrisbanes.haze.HazeState
@@ -34,16 +41,24 @@ internal fun IronLogTabBar(
     onTabSelected: (Int) -> Unit,
     hazeState: HazeState,
     modifier: Modifier = Modifier,
+    graphicsEnabled: Boolean = true,
+    compact: Boolean = false,
 ) {
     val colors   = useTheme()
-    val glassEnabled = LocalLiquidGlassEnabled.current
-    val interactions = remember { MutableInteractionSource() }
-    val pressed by interactions.collectIsPressedAsState()
+    val glassEnabled = LocalLiquidGlassEnabled.current && graphicsEnabled
+    val interactions = remember { List(TabScreens.size) { MutableInteractionSource() } }
+    val tabPressed = interactions.map { it.collectIsPressedAsState().value }
+    val pressed = tabPressed.any { it }
     val press by animateFloatAsState(if (pressed) 1f else 0f, tween(140), label = "glass_press")
     val tabCount = TabScreens.size
     val barHeight = 64.dp
-    val pillPadH  = 5.dp
-    val pillPadV  = 5.dp
+    val animateCompaction = rememberWorkoutMotionAllowed(graphicsEnabled)
+    val animatedCompact by animateFloatAsState(
+        targetValue = if (compact) 1f else 0f,
+        animationSpec = if (animateCompaction) tween(260, easing = FastOutSlowInEasing) else snap(),
+        label = "tab_bar_compaction",
+    )
+    val compaction = if (animateCompaction) animatedCompact else if (compact) 1f else 0f
 
     // Animated slide: 0f = first tab, (tabCount-1).toFloat() = last tab.
     // Spring is slightly underdamped so it overshoots and bounces back — the
@@ -57,40 +72,19 @@ internal fun IronLogTabBar(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(barHeight)
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (glassEnabled) Color.Transparent else colors.tabBg),
+            .height(barHeight),
+        contentAlignment = Alignment.BottomCenter,
     ) {
-        val tabWidth = maxWidth / tabCount
+        val compactWidth = (maxWidth * 0.84f).coerceIn(minOf(maxWidth, 48.dp * tabCount), maxWidth)
+        val visualWidth = maxWidth - (maxWidth - compactWidth) * compaction
+        val visualHeight = barHeight - 16.dp * compaction
+        TabBarBackground(
+            hazeState, colors, pillOffset, selectedIndex, tabCount, press, glassEnabled,
+            visualWidth, visualHeight,
+        )
 
-        if (glassEnabled) {
-            LiquidGlassBackground(hazeState, colors, pillOffset, selectedIndex, tabCount, press)
-        } else {
-            // Original appearance is retained when glass is off.
-            Box(
-                Modifier
-                    .absoluteOffset(
-                        x = tabWidth * pillOffset + pillPadH,
-                        y = pillPadV,
-                    )
-                    .size(
-                        width  = tabWidth - pillPadH * 2,
-                        height = barHeight - pillPadV * 2,
-                    )
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.White.copy(alpha = 0.30f),
-                                Color.White.copy(alpha = 0.10f),
-                            )
-                        )
-                    )
-            )
-        }
-
-        // ── Tab columns (drawn on top of pill)
-        Row(Modifier.fillMaxSize()) {
+        // Keep a 64dp touch row while the pill and its contents shrink within it.
+        Row(Modifier.width(visualWidth).fillMaxHeight()) {
             TabScreens.forEachIndexed { index, tab ->
                 val selected = index == selectedIndex
 
@@ -101,10 +95,10 @@ internal fun IronLogTabBar(
                     animationSpec = spring(stiffness = 360f, dampingRatio = 0.80f),
                     label        = "tint_$index",
                 )
-                val tint = if (glassEnabled) liquidGlassTabInk(colors, tintFraction)
+                val tint = if (glassEnabled || colors.tabBg.luminance() > .5f) liquidGlassTabInk(colors, tintFraction)
                     else lerp(colors.muted, colors.accent, tintFraction)
 
-                Column(
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
@@ -112,22 +106,24 @@ internal fun IronLogTabBar(
                         .selectable(
                             selected = selected,
                             role = Role.Tab,
-                            interactionSource = interactions,
+                            interactionSource = interactions[index],
                             indication = null,
                             onClick = { onTabSelected(index) },
                         ),
-                    horizontalAlignment  = Alignment.CenterHorizontally,
-                    // The 1dp gap keeps icon and label tightly together as one unit,
-                    // then Arrangement.Center places that unit in the middle of the 64dp bar
-                    verticalArrangement  = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
+                    contentAlignment = Alignment.BottomCenter,
                 ) {
+                    Column(
+                        Modifier.height(visualHeight),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(1.dp * (1f - compaction), Alignment.CenterVertically),
+                    ) {
                     Icon(
                         imageVector        = tab.icon,
                         contentDescription = tab.name,
                         tint               = tint,
-                        modifier           = Modifier.size(21.dp),
+                        modifier           = Modifier.size(21.dp - 3.dp * compaction),
                     )
-                    Text(
+                    if (compaction < 1f) Text(
                         text          = tab.name,
                         color         = tint,
                         fontSize      = 12.sp,
@@ -135,9 +131,55 @@ internal fun IronLogTabBar(
                         fontWeight    = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines      = 1,
                         letterSpacing = 0.1.sp,
+                        modifier = Modifier
+                            .clipToBounds()
+                            .graphicsLayer { alpha = ((1f - compaction) * 1.5f - .5f).coerceIn(0f, 1f) }
+                            .layout { measurable, constraints ->
+                                val label = measurable.measure(constraints)
+                                val visibleHeight = (label.height * (1f - compaction)).toInt()
+                                layout(label.width, visibleHeight) { label.placeRelative(0, 0) }
+                            },
                     )
+                    }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun TabBarBackground(
+    hazeState: HazeState,
+    colors: com.ironlog.app.ui.theme.IronLogThemeTokens,
+    pillOffset: Float,
+    selectedIndex: Int,
+    tabCount: Int,
+    press: Float,
+    glassEnabled: Boolean,
+    width: androidx.compose.ui.unit.Dp,
+    height: androidx.compose.ui.unit.Dp,
+) {
+    val shape = RoundedCornerShape(999.dp)
+    Box(Modifier.size(width, height).clip(shape).background(if (glassEnabled) Color.Transparent else colors.tabBg)) {
+        if (glassEnabled) {
+            LiquidGlassBackground(hazeState, colors, pillOffset, selectedIndex, tabCount, press)
+        } else {
+            val tabWidth = width / tabCount
+            val pad = 5.dp
+            val (top, bottom) = solidTabPillTints(colors)
+            Box(
+                Modifier.absoluteOffset(x = tabWidth * pillOffset + pad, y = pad)
+                    .size((tabWidth - pad * 2).coerceAtLeast(0.dp), height - pad * 2)
+                    .clip(shape)
+                    .background(Brush.verticalGradient(listOf(top, bottom))),
+            )
+        }
+    }
+}
+
+internal fun solidTabPillTints(colors: com.ironlog.app.ui.theme.IronLogThemeTokens): Pair<Color, Color> =
+    if (colors.tabBg.luminance() > .5f) colors.accent.copy(alpha = .14f) to Color.Black.copy(alpha = .08f)
+    else Color.White.copy(alpha = .30f) to Color.White.copy(alpha = .10f)
+
+/** Unknown imported values retain balanced rendering without rewriting their stored value. */
+internal fun navigationGraphicsEnabled(performanceMode: String?): Boolean = performanceMode != "battery"

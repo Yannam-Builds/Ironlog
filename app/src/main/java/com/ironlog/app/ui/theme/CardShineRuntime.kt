@@ -1,5 +1,7 @@
 package com.ironlog.app.ui.theme
 
+import com.ironlog.app.util.commitChecked
+import androidx.core.content.edit
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -11,12 +13,11 @@ internal class SharedPreferencesCardShineStorage(private val preferences: Shared
     override fun read(): Any? = preferences.all[AppearancePreferenceKeys.CARD_SHINE]
     override fun write(enabled: Boolean) {
         val before = read()
-        if (!preferences.edit().putBoolean(AppearancePreferenceKeys.CARD_SHINE, enabled).commit()) {
+        if (!preferences.commitChecked { putBoolean(AppearancePreferenceKeys.CARD_SHINE, enabled) }) {
             // A failed commit may already have changed SharedPreferences' in-memory value.
-            val rollback = preferences.edit()
-            if (before is Boolean) rollback.putBoolean(AppearancePreferenceKeys.CARD_SHINE, before)
-            else rollback.remove(AppearancePreferenceKeys.CARD_SHINE)
-            rollback.apply()
+            preferences.edit {
+                if (before is Boolean) putBoolean(AppearancePreferenceKeys.CARD_SHINE, before) else remove(AppearancePreferenceKeys.CARD_SHINE)
+            }
             throw IOException("Card shine could not be saved. Please try again.")
         }
     }
