@@ -3,6 +3,13 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/Yannam-Builds/Ironlog/actions/workflows/android.yml"><img src="https://github.com/Yannam-Builds/Ironlog/actions/workflows/android.yml/badge.svg" alt="Android CI"></a>
+  <a href="https://github.com/Yannam-Builds/Ironlog/actions/workflows/web-pages.yml"><img src="https://github.com/Yannam-Builds/Ironlog/actions/workflows/web-pages.yml/badge.svg" alt="IronLog Web"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-3C8D72" alt="License"></a>
+  <a href="https://github.com/Yannam-Builds/Ironlog/releases"><img src="https://img.shields.io/github/downloads/Yannam-Builds/Ironlog/total?label=downloads&amp;color=3C8D72" alt="Total release downloads"></a>
+</p>
+
+<p align="center">
   <strong>Log your lifts, runs and rides in one place.</strong><br>
   See your last set, replay a route and check which muscles are ready to train.
 </p>
@@ -182,11 +189,6 @@ npm run verify:output
 The Android app uses Kotlin, Jetpack Compose, ObjectBox, WorkManager, Health Connect, CameraX with ML Kit, Jetpack Glance and MapLibre. The [web app](web/README.md) is React, TypeScript and IndexedDB. CI runs the Android tests and browser acceptance in Chromium and WebKit; see [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md).
 
 ## Status and license
-
-[![Android CI](https://github.com/Yannam-Builds/Ironlog/actions/workflows/android.yml/badge.svg)](https://github.com/Yannam-Builds/Ironlog/actions/workflows/android.yml)
-[![IronLog Web](https://github.com/Yannam-Builds/Ironlog/actions/workflows/web-pages.yml/badge.svg)](https://github.com/Yannam-Builds/Ironlog/actions/workflows/web-pages.yml)
-[![License](https://img.shields.io/badge/license-Apache%202.0-3C8D72)](LICENSE)
-[![Total release downloads](https://img.shields.io/github/downloads/Yannam-Builds/Ironlog/total?label=downloads&color=3C8D72)](https://github.com/Yannam-Builds/Ironlog/releases)
 
 Before a Play Store release IronLog still needs wider device testing, Play data-safety and Health Connect declarations, a final privacy and foreground-service review, and signing-key remediation. Known issues are tracked in the [app audit](docs/reviews/2026-08-31-ironlog-app-audit.md) and the [notification and settings audit](docs/reviews/2026-09-01-notification-feature-harmony-settings-audit.md).
 
