@@ -1,24 +1,80 @@
-<div align="center">
+<p align="center">
+  <img src=".github/assets/ironlog-hero.svg" width="100%" alt="IronLog">
+</p>
 
-<img src=".github/assets/ironlog-hero.webp" width="100%" alt="IronLog on Android: the Home screen with today's workout, the workout logger, and a saved GPS run in Central Park">
+<p align="center">
+  <strong>Log your lifts, runs and rides in one place.</strong><br>
+  See your last set, replay a route and check which muscles are ready to train.
+</p>
 
-[![Android CI](https://github.com/Yannam-Builds/Ironlog/actions/workflows/android.yml/badge.svg)](https://github.com/Yannam-Builds/Ironlog/actions/workflows/android.yml)
-[![IronLog Web](https://github.com/Yannam-Builds/Ironlog/actions/workflows/web-pages.yml/badge.svg)](https://github.com/Yannam-Builds/Ironlog/actions/workflows/web-pages.yml)
-[![License](https://img.shields.io/badge/license-Apache%202.0-3C8D72)](LICENSE)
-[![Total release downloads](https://img.shields.io/github/downloads/Yannam-Builds/Ironlog/total?label=downloads&color=3C8D72)](https://github.com/Yannam-Builds/Ironlog/releases)
+<p align="center">
+  <a href="https://github.com/Yannam-Builds/Ironlog/releases/tag/v0.1.0-alpha.21"><strong>Download the Android alpha</strong></a>
+  &nbsp; · &nbsp; <a href="https://yannam-builds.github.io/Ironlog/app/">Web app</a>
+  &nbsp; · &nbsp; <a href="#changes-since-alpha-17">What's new</a>
+  &nbsp; · &nbsp; <a href="#screenshots">Screenshots</a>
+  &nbsp; · &nbsp; <a href="#features">Features</a>
+  &nbsp; · &nbsp; <a href="#build">Build</a>
+</p>
 
-[Web app](https://yannam-builds.github.io/Ironlog/app/) · [Android alpha APK](https://github.com/Yannam-Builds/Ironlog/releases/tag/v0.1.0-alpha.17) · [Screenshots](#screenshots) · [Features](#features) · [Build](#build)
+## Changes since alpha 17
 
-</div>
+[**Android 0.1.0-alpha.21 · code 59**](https://github.com/Yannam-Builds/Ironlog/releases/tag/v0.1.0-alpha.21) brings back interrupted GPS sessions and fixes exercise swaps that could leave the wrong tracking fields on screen. Home now has a rotatable 3D muscle map alongside the front and back views.
 
-IronLog is a training log for people who lift and also run or ride. Sets, runs and rides go into one history on your phone, recovery is estimated from that history, and the Iron Ledger keeps score of the work you have actually done. There is no account and no cloud sync; your data stays on the device unless you export it.
+**Updating from code 55?** Export a backup first, then install the signed APK over your existing app. If you use cloud coaching, confirm your provider address and re-enter your key under Settings → Intelligence → Cloud AI. [Installation guide](docs/android-alpha.md) · [Android source for this release](https://github.com/Yannam-Builds/Ironlog/tree/v0.1.0-alpha.21/app)
 
-> [!NOTE]
-> The signed [Android alpha `0.1.0-alpha.17`](https://github.com/Yannam-Builds/Ironlog/releases/tag/v0.1.0-alpha.17) is available for testing on GitHub. It includes GPS recording and route replay, the updated exercise search, and the workout island. See the [Android alpha guide](docs/android-alpha.md) for highlights and installation details.
+<details>
+<summary><strong>Strength training, exercise swaps and timers</strong></summary>
+
+- Swapping exercises switches the input fields, previous sets, warm-ups and rest defaults to the replacement. Old drafts clear. Swapping Bench Press for Plank now gives you one seconds field.
+- Completed sets stay with the exercise you logged. Add a new row for the remaining work. Duplicate and reordered plan slots keep their identities, and IronLog rejects swaps against stale or finished sessions.
+- A session-only swap leaves the plan alone. Choosing **Session + plan** saves both changes together.
+- Weighted machines such as Ab Crunch Machine accept an external load. History and shared text show timed sets in seconds. Deleting a set updates volume and removes stale rest labels without resetting the remaining time.
+- Discarding a workout now asks for confirmation. Home waits for the current session to load before offering another one.
+- When a recovered workout has sets but no running timer, the next successful set or queued warm-up starts the timer and updates the notification.
+- Workout summaries wrap on small screens. Rating controls have larger touch targets. Plate equivalents, loading feedback and timer guidance are clearer.
+
+</details>
+
+<details>
+<summary><strong>GPS recording, route playback and imports</strong></summary>
+
+- If Android stops IronLog, choose **Home → Return to activity → Enable GPS / retry**. Resume or finish the saved activity. Recording, paused and auto-paused sessions keep their earlier points. The clock excludes the interruption, and the map leaves a gap.
+- Back during GPS startup cancels the pending recording. Old notification actions cannot discard a new activity. Replacing a backup protects an interrupted session.
+- The map and voice cues share new GPS samples instead of rereading the full route every second. Zoomed-out maps draw fewer points while preserving segment endpoints. Splits, replay, exports and statistics use the full recording.
+- Import or export timestamped runs, rides and walks in FIT format. Endpoint privacy controls apply to FIT exports. Keep a full IronLog backup to retain original GPS precision.
+- Merging mile records keeps the fastest positive time. Indoor cardio labels use the correct separator.
+
+</details>
+
+<details>
+<summary><strong>Backup, restore and privacy</strong></summary>
+
+- Portable `.ironlog` backups store GPS points in lossless binary blocks. Existing V1 and V2 routes and JSON backups remain supported. Automatic backups can reuse unchanged route blocks, and each backup stands on its own.
+- Restore all data or merge just cardio and GPS or just the remaining training data. You can keep existing activities when identifiers conflict.
+- Backup Center shows restore progress in the background. Interrupted work can resume from saved batches. Cancellation and failed validation protect the existing database, and a completed job cannot apply the same changes twice.
+- The local picker shows backups beyond the first eight. Choosing a different file invalidates the old preview. Restore uses the exact contents you reviewed.
+- Automatic backups follow the restored switch at startup and after restore. A disabled worker checks again before writing or rotating files.
+- Clearing progress photos explains which recovery copies remain. You can remove those separately while keeping the rest of the checkpoint.
+- Restoring settings cannot redirect an existing cloud key to another provider. Keys are tied to the confirmed server address, and switching providers clears unfinished key entries.
+
+</details>
+
+<details>
+<summary><strong>Muscle recovery, Home, widgets and setup</strong></summary>
+
+- Switch between **Anatomy** and **Recovery**, then expand the map to rotate, zoom or select from 50 named regions. Pain markings remain visible. Shared estimates identify their muscle group, and regions without separate scores stay unscored.
+- The 3D view has softer lighting, more defined muscles and smoother edges. Picking follows the visible surface as you rotate. The 2D views remain available if 3D cannot load.
+- Home and the workout widget use the same cardio history, calibration and pain flags. Automatic multi-day suggestions wait for training history to load.
+- Home calculates recovery in the background and caches static muscle drawings. In our Android 15 emulator test, Home’s 95th-percentile frame time fell from 32 to 26 ms between codes 58 and 59. The first scroll still had occasional slower frames.
+- Weekly stats respect kg or lb and use singular labels for one set or session. On smaller screens the onboarding schedule fits into two rows. A two-day starter plan is ranked and saved using the same two sessions.
+- Updated widget previews, map gestures, camera spacing, haptic fallbacks, large-text controls and system window insets. The compact recording test now uses the real dashboard at twice the normal text size.
+- Fixed database read cleanup on the wrong thread in plan loading and test fixtures. Removed unused libraries, updated Android dependencies and reduced lint warnings from 210 to just dependency-version notices.
+
+</details>
 
 ## Screenshots
 
-The screenshots use **Athlete** and demo training data. The GPS examples use a simulated run.
+These earlier Android screenshots use **Athlete** and demo training data. The GPS examples use a simulated run.
 
 [<img src=".github/assets/screens/alpha17-overview.webp" width="100%" alt="Eight IronLog Android screens showing Home, the exercise library, set logging, workout history, a saved GPS route, 3D replay, exercise progress, and training and weight trends">](docs/android-alpha.md)
 
@@ -72,13 +128,13 @@ These describe the native Android app. The web app covers the core strength flow
 - Light, dark, terrain and satellite maps, with optional 3D tilt.
 - Spoken split and pause announcements.
 - Treadmill, stationary bike, rower and StairMaster sessions without GPS.
-- Kilometre or mile splits, 2D and 3D replay, and GPX export.
+- Kilometre or mile splits, 2D and 3D replay, GPX export and FIT import and export.
 - Share Studio for route cards, with endpoint hiding so your start and finish stay private.
 
 ### Recovery and body
 
-- A front and back muscle map estimates what has recovered since your last sessions.
-- Optional Health Connect: sleep, resting heart rate and HRV feed into readiness.
+- Front, back and rotatable 3D views highlight estimated recovery and pain flags.
+- Optional read-only Health Connect data adds sleep, resting heart rate and HRV context. It does not change the recovery score.
 - Body weight, measurements, and progress photos compared side by side by date.
 
 ### Stats
@@ -98,15 +154,16 @@ Qualifying sessions earn grades from Graphite up to Apex, along with badges and 
 
 ### Your data
 
-- Stored on the device. No account, no sync.
-- Encrypted snapshots, scheduled local backups, and a preview before anything is restored.
+- Training history stays on your device. No IronLog account is required. Optional cloud coaching sends requests to your chosen provider.
+- Encrypted snapshots, scheduled local backups, portable .ironlog archives and restore previews.
 - Import from IronLog, Strong, Hevy and OpenWeight; export JSON or CSV.
 
 ## Build
 
-Android needs JDK 17 and Android SDK 36:
+For the Android alpha, check out the release tag. Use Android SDK 36 and JDK 17 or 21.
 
 ```sh
+git switch --detach v0.1.0-alpha.21
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
@@ -122,9 +179,14 @@ npm run build
 npm run verify:output
 ```
 
-The Android app is Kotlin with Jetpack Compose, ObjectBox, WorkManager, Health Connect, CameraX with ML Kit and Jetpack Glance; the newer previews add MapLibre for maps. The [web app](web/README.md) is React, TypeScript and IndexedDB. CI runs the Android tests and browser acceptance in Chromium and WebKit; see [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md).
+The Android app uses Kotlin, Jetpack Compose, ObjectBox, WorkManager, Health Connect, CameraX with ML Kit, Jetpack Glance and MapLibre. The [web app](web/README.md) is React, TypeScript and IndexedDB. CI runs the Android tests and browser acceptance in Chromium and WebKit; see [Contributing](CONTRIBUTING.md) and [Security](SECURITY.md).
 
 ## Status and license
+
+[![Android CI](https://github.com/Yannam-Builds/Ironlog/actions/workflows/android.yml/badge.svg)](https://github.com/Yannam-Builds/Ironlog/actions/workflows/android.yml)
+[![IronLog Web](https://github.com/Yannam-Builds/Ironlog/actions/workflows/web-pages.yml/badge.svg)](https://github.com/Yannam-Builds/Ironlog/actions/workflows/web-pages.yml)
+[![License](https://img.shields.io/badge/license-Apache%202.0-3C8D72)](LICENSE)
+[![Total release downloads](https://img.shields.io/github/downloads/Yannam-Builds/Ironlog/total?label=downloads&color=3C8D72)](https://github.com/Yannam-Builds/Ironlog/releases)
 
 Before a Play Store release IronLog still needs wider device testing, Play data-safety and Health Connect declarations, a final privacy and foreground-service review, and signing-key remediation. Known issues are tracked in the [app audit](docs/reviews/2026-08-31-ironlog-app-audit.md) and the [notification and settings audit](docs/reviews/2026-09-01-notification-feature-harmony-settings-audit.md).
 

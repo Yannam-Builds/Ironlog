@@ -1,8 +1,19 @@
 # IronLog Android alpha
 
-[Download the signed APK and checksum](https://github.com/Yannam-Builds/Ironlog/releases/tag/v0.1.0-alpha.17)
+[Download the signed APK and checksum](https://github.com/Yannam-Builds/Ironlog/releases/tag/v0.1.0-alpha.21)
 
-IronLog 0.1.0-alpha.17 is a testing release for Android 8.0 and up. If you already use IronLog, export a backup before updating. Install the APK over the existing app to preserve on-device data.
+IronLog 0.1.0-alpha.21 is a testing release for Android 8.0 and up. If you already use IronLog, export a backup before updating. Install the APK over the existing app to preserve on-device data.
+
+## What's new in code 59
+
+- **GPS recovery.** If Android stops IronLog during a run, ride or walk, open Home → Return to activity → Enable GPS / retry. Resume from the saved checkpoint or finish the activity. The map leaves a gap for the time without GPS fixes.
+- **Strength sessions.** Discarding a workout now asks for confirmation. If a recovered session has sets but no running timer, the next successful set or warm-up restarts the clock.
+- **Recovery.** Explore individual muscles in 2D or rotate the 3D map. Home and the workout widget use the same cardio history and recovery adjustments when choosing a training day.
+- **Backups.** Browse older local copies, check the selected file before restoring it and choose separately whether to delete recovery copies of progress photos.
+
+If you use cloud coaching, confirm your provider address and re-enter your API key in Settings → Intelligence → Cloud AI. Older keys need this step before IronLog can use them again.
+
+The [release tag](https://github.com/Yannam-Builds/Ironlog/tree/v0.1.0-alpha.21) contains the Android source for this build. The gallery below comes from alpha 17. GPS recovery was tested with simulated locations on an Android 15 emulator. Outdoor accuracy and manufacturer power-saving behavior still need field tests.
 
 ## Strength training
 
